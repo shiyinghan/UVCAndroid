@@ -1,3 +1,8 @@
+> **BrickLogic fork, branch `endocam`.** Used by the EndoCam app as a git submodule and built from source there.
+> Changes: incomplete frames (USB packets lost on the way) are dropped instead of shown, which removes the green
+> bands and shifted blocks on uncompressed (YUYV) streams and the grey squares of cut-off MJPEG frames;
+> `libuvccamera/build.gradle` carries its own SDK/NDK versions (NDK 28, 16 KB pages) and no publishing setup.
+
 [![Maven Central](https://img.shields.io/maven-central/v/com.herohan/UVCAndroid.svg?label=Maven%20Central)](https://search.maven.org/search?q=g:%22com.herohan%22%20AND%20a:%22UVCAndroid%22)
 
 UVCAndroid

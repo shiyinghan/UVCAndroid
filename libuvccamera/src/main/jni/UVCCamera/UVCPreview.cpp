@@ -1,3 +1,4 @@
+#include <atomic>
 /*
  * UVCCamera
  * library and sample to access to UVC web camera on non-rooted Android device
@@ -35,6 +36,11 @@
 #include "libuvc_internal.h"
 
 #define MAX_FRAME 4
+
+// EndoCam: frame counters since the process started, read from Java through FrameStats
+std::atomic<long long> gEndoGoodFrames(0);
+std::atomic<long long> gEndoBrokenFrames(0);
+std::atomic<long long> gEndoOverflowFrames(0);
 // RGBA_8888/RGBX_8888:4
 // RGB_565:2
 #define PREVIEW_PIXEL_BYTES 4
@@ -51,6 +57,7 @@ UVCPreview::UVCPreview(uvc_device_handle_t *devh)
           frameWidth(DEFAULT_PREVIEW_WIDTH),
           frameHeight(DEFAULT_PREVIEW_HEIGHT),
           frameBytes(DEFAULT_PREVIEW_WIDTH * DEFAULT_PREVIEW_HEIGHT * 2),    // YUYV
+          brokenFrames(0),
           frameFormatType(DEFAULT_PREVIEW_FRAME_TYPE),
           previewBytes(DEFAULT_PREVIEW_WIDTH * DEFAULT_PREVIEW_HEIGHT * PREVIEW_PIXEL_BYTES),
           previewFormat(WINDOW_FORMAT_RGBA_8888),
@@ -420,6 +427,26 @@ int UVCPreview::stopPreview() {
 }
 
 //**********************************************************************
+// EndoCam: true when a frame cannot be whole
+//**********************************************************************
+static bool isBrokenFrame(const uvc_frame_t *frame, const size_t expectedBytes,
+                          const int expectedWidth, const int expectedHeight) {
+    if (frame->width != expectedWidth || frame->height != expectedHeight) return true;
+    if (frame->frame_format == UVC_FRAME_FORMAT_MJPEG) {
+        // a complete JPEG ends with the EOI marker FF D9, sometimes followed by a little zero padding
+        const uint8_t *data = (const uint8_t *) frame->data;
+        const size_t n = frame->data_bytes;
+        if (n < 4 || data[0] != 0xFF || data[1] != 0xD8) return true;
+        const size_t from = n > 64 ? n - 64 : 0;
+        for (size_t i = n - 1; i > from; i--) {
+            if (data[i] == 0xD9 && data[i - 1] == 0xFF) return false;
+        }
+        return true;
+    }
+    return frame->data_bytes < expectedBytes;
+}
+
+//**********************************************************************
 //
 //**********************************************************************
 void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args) {
@@ -427,18 +454,18 @@ void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args)
     if UNLIKELY(!preview->isRunning() || !frame || !frame->frame_format || !frame->data ||
                 !frame->data_bytes)
         return;
-//    if (UNLIKELY(
-//            ((frame->frame_format != UVC_FRAME_FORMAT_MJPEG)
-//             && (frame->data_bytes < preview->frameBytes))
-//            || (frame->width != preview->frameWidth) || (frame->height != preview->frameHeight))) {
-//
-//#if LOCAL_DEBUG
-//        LOGD("broken frame!:format=%d,actual_bytes=%d/%d(%d,%d/%d,%d)",
-//             frame->frame_format, frame->data_bytes, preview->frameBytes,
-//             frame->width, frame->height, preview->frameWidth, preview->frameHeight);
-//#endif
-//        return;
-//    }
+    // EndoCam: drop frames that arrived incomplete (USB packets lost on the way) instead of showing them.
+    // A short uncompressed frame shows as green bands and shifted blocks; a cut-off MJPEG frame decodes to grey squares.
+    if (UNLIKELY(isBrokenFrame(frame, preview->frameBytes, preview->frameWidth, preview->frameHeight))) {
+        preview->brokenFrames++;
+        gEndoBrokenFrames++;
+        if (preview->brokenFrames % 30 == 1) {
+            LOGW("dropped broken frame #%zu: format=%d bytes=%zu/%zu size=%dx%d/%dx%d",
+                 preview->brokenFrames, frame->frame_format, frame->data_bytes, preview->frameBytes,
+                 frame->width, frame->height, preview->frameWidth, preview->frameHeight);
+        }
+        return;
+    }
     if (LIKELY(preview->isRunning())) {
         uvc_frame_t *copy = preview->get_frame(frame->data_bytes);
         if (UNLIKELY(!copy)) {
@@ -462,7 +489,11 @@ void UVCPreview::addPreviewFrame(uvc_frame_t *frame) {
     if (isRunning() && (previewFrames.size() < MAX_FRAME)) {
         previewFrames.put(frame);
         frame = NULL;
+        gEndoGoodFrames++;
         pthread_cond_signal(&preview_sync);
+    } else if (isRunning()) {
+        // EndoCam: the phone did not keep up (e.g. decoding a big MJPEG stream); this frame is lost
+        gEndoOverflowFrames++;
     }
     pthread_mutex_unlock(&preview_mutex);
     if (frame) {
