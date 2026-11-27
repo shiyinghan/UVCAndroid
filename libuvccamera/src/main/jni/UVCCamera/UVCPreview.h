@@ -70,6 +70,7 @@ private:
     int frameWidth, frameHeight;
     int frameFormatType;
     size_t frameBytes;
+    size_t brokenFrames;
 
     pthread_t preview_thread;
     pthread_mutex_t preview_mutex;

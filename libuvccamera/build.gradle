@@ -23,68 +23,42 @@
 
 plugins {
     id 'com.android.library'
-    id "com.vanniktech.maven.publish" version "0.34.0"
 }
 
+// EndoCam fork: built from source inside the EndoCam app (git submodule), so the module carries its own
+// SDK and NDK versions instead of the upstream root project's ext values, and the publishing setup is gone.
 android {
     namespace 'com.serenegiant.uvccamera'
-    compileSdkVersion versionCompiler
-
+    compileSdk 36
+    ndkVersion '28.2.13676358'
     compileOptions {
-        sourceCompatibility javaSourceCompatibility
-        targetCompatibility javaTargetCompatibility
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
     }
 
     defaultConfig {
-        minSdkVersion versionMin
-        targetSdkVersion versionTarget
-
+        minSdk 21
         ndk {
-            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
         }
+        consumerProguardFiles 'consumer-rules.pro'
     }
 
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            consumerProguardFiles 'consumer-rules.pro'
-        }
-    }
     buildFeatures {
         buildConfig true
     }
+
     externalNativeBuild {
         ndkBuild {
             path file('src/main/jni/Android.mk')
         }
-//        cmake {
-//            path "src/main/jni/CMakeLists.txt"
-//        }
     }
 }
 
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
-
     implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.legacy:legacy-support-v4:1.0.0'
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.annotation:annotation:1.8.0'
 }
-
-ext {
-    libraryVersion = '1.0.13'
-    publishedGroupId = 'com.herohan'
-    artifact = 'UVCAndroid'
-    libraryDescription = 'Library and sample to access UVC camera on non-rooted Android device'
-    siteUrl = 'https://github.com/shiyinghan/UVCAndroid'
-    gitUrl = 'https://github.com/shiyinghan/UVCAndroid.git'
-    developerId = 'hansy'
-    developerName = 'hansy'
-    developerEmail = '1040762057@qq.com'
-    licenseName = 'The Apache Software License, Version 2.0'
-    licenseUrl = 'http://www.apache.org/licenses/LICENSE-2.0.txt'
-}
-
-apply from: "../publish_aar.gradle"
