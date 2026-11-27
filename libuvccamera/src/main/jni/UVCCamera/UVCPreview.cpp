@@ -1,3 +1,4 @@
+#include <atomic>
 /*
  * UVCCamera
  * library and sample to access to UVC web camera on non-rooted Android device
@@ -35,6 +36,11 @@
 #include "libuvc_internal.h"
 
 #define MAX_FRAME 4
+
+// EndoCam: frame counters since the process started, read from Java through FrameStats
+std::atomic<long long> gEndoGoodFrames(0);
+std::atomic<long long> gEndoBrokenFrames(0);
+std::atomic<long long> gEndoOverflowFrames(0);
 // RGBA_8888/RGBX_8888:4
 // RGB_565:2
 #define PREVIEW_PIXEL_BYTES 4
@@ -452,6 +458,7 @@ void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args)
     // A short uncompressed frame shows as green bands and shifted blocks; a cut-off MJPEG frame decodes to grey squares.
     if (UNLIKELY(isBrokenFrame(frame, preview->frameBytes, preview->frameWidth, preview->frameHeight))) {
         preview->brokenFrames++;
+        gEndoBrokenFrames++;
         if (preview->brokenFrames % 30 == 1) {
             LOGW("dropped broken frame #%zu: format=%d bytes=%zu/%zu size=%dx%d/%dx%d",
                  preview->brokenFrames, frame->frame_format, frame->data_bytes, preview->frameBytes,
@@ -482,7 +489,11 @@ void UVCPreview::addPreviewFrame(uvc_frame_t *frame) {
     if (isRunning() && (previewFrames.size() < MAX_FRAME)) {
         previewFrames.put(frame);
         frame = NULL;
+        gEndoGoodFrames++;
         pthread_cond_signal(&preview_sync);
+    } else if (isRunning()) {
+        // EndoCam: the phone did not keep up (e.g. decoding a big MJPEG stream); this frame is lost
+        gEndoOverflowFrames++;
     }
     pthread_mutex_unlock(&preview_mutex);
     if (frame) {

@@ -60,6 +60,7 @@ LOCAL_SRC_FILES := \
 		UVCCamera.cpp \
 		UVCControl.cpp \
 		UVCPreview.cpp \
+		FrameStats.cpp \
 		UVCButtonCallback.cpp \
 		UVCStatusCallback.cpp \
 		Parameters.cpp \
