@@ -2,6 +2,7 @@ package com.herohan.uvcdemo;
 
 import android.Manifest;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
@@ -47,10 +48,16 @@ public class EntryActivity extends AppCompatActivity implements View.OnClickList
 
         List<String> needPermissions = new ArrayList<>();
         needPermissions.add(Manifest.permission.CAMERA);
+        // the public Pictures/Movies directories are written with plain files, which needs
+        // WRITE_EXTERNAL_STORAGE before Android 10 and MANAGE_EXTERNAL_STORAGE from Android 10
+        // on, both can not be requested at the same time
+        final String storagePermission = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
+                ? Manifest.permission.WRITE_EXTERNAL_STORAGE
+                : Manifest.permission.MANAGE_EXTERNAL_STORAGE;
         if (v.getId() == R.id.btnTakePicture) {
-            needPermissions.add(Manifest.permission.MANAGE_EXTERNAL_STORAGE);
+            needPermissions.add(storagePermission);
         } else if (v.getId() == R.id.btnRecordVideo) {
-            needPermissions.add(Manifest.permission.MANAGE_EXTERNAL_STORAGE);
+            needPermissions.add(storagePermission);
             needPermissions.add(Manifest.permission.RECORD_AUDIO);
         }
 

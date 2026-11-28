@@ -96,6 +96,8 @@ private:
 //
     jobject mStillImageCallbackObj;
     Fields_istillimagecallback istillimagecallback_fields;
+    enum uvc_frame_format mStillImageFormat;
+    int mStillImageWidth, mStillImageHeight;
 // improve performance by reducing memory allocation
     pthread_mutex_t pool_mutex;
     ObjectArray<uvc_frame_t *> mFramePool;

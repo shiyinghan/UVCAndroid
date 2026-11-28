@@ -40,8 +40,24 @@ public interface ICameraHelper {
 
     void setFrameCallback(IFrameCallback callback, int pixelFormat);
 
+    /**
+     * set the callback that receives the still image data
+     *
+     * @param callback callback invoked when a still image is received or the request fails,
+     *                 pass null to stop receiving still images
+     */
     void setStillImageCallback(IStillImageCallback callback);
 
+    /**
+     * request a method 2 (in stream) still image capture.
+     * <p>
+     * The result is reported asynchronously through {@link IStillImageCallback#onStillImage}
+     * on success or {@link IStillImageCallback#onStillImageError} on failure, including
+     * {@link IStillImageCallback#ERROR_TIMEOUT} when no image arrives in time.
+     * <p>
+     * The requests are answered in the order they were triggered, so several triggers may
+     * be pending at the same time.
+     */
     void triggerStillImage();
 
     void openCamera();

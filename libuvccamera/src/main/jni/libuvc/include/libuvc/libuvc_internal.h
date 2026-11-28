@@ -330,6 +330,14 @@ struct uvc_stream_handle {
     uint8_t *meta_outbuf, *meta_holdbuf;
     size_t meta_got_bytes, meta_hold_bytes;
     uint8_t sti, hold_sti;
+    /** set when a still image did not fit into the frame buffer, the rest of
+     * that frame is dropped until the frame ends */
+    uint8_t still_overflow;
+    /** allocated size of outbuf/holdbuf, outbuf may be larger than
+     * cur_ctrl.dwMaxVideoFrameSize to receive uncompressed still images */
+    size_t buf_bytes;
+    /** max frame size of a method 2 still image, set by uvc_trigger_still */
+    size_t still_max_frame_size;
 };
 
 /** Handle on an open UVC device

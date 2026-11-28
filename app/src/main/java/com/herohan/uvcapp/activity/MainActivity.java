@@ -9,6 +9,7 @@ import android.graphics.SurfaceTexture;
 import android.graphics.YuvImage;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
+import android.os.Build;
 import android.os.Bundle;
 
 import androidx.annotation.NonNull;
@@ -46,9 +47,13 @@ import android.view.View;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.text.DecimalFormat;
+import java.util.ArrayDeque;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -63,6 +68,12 @@ public class MainActivity extends AppCompatActivity {
 
     private static final int DEFAULT_WIDTH = 640;
     private static final int DEFAULT_HEIGHT = 480;
+
+    /**
+     * jpeg quality used when the app has to encode the image itself, the still images
+     * delivered as jpeg by the camera are saved as they are
+     */
+    private static final int JPEG_QUALITY = 90;
 
     /**
      * Camera preview width
@@ -90,6 +101,41 @@ public class MainActivity extends AppCompatActivity {
     private CameraControlsDialogFragment mControlsDialog;
     private DeviceListDialogFragment mDeviceListDialog;
     private VideoFormatDialogFragment mFormatDialog;
+
+    /**
+     * used to decode and save still images off the native preview thread
+     */
+    private final ExecutorService mStillImageExecutor = Executors.newSingleThreadExecutor();
+
+    /**
+     * The device answers still image requests in trigger order, so the pending
+     * requests are kept in the same order and every image is saved to the file
+     * of its own request.
+     */
+    private final ArrayDeque<File> mPendingStillImages = new ArrayDeque<>();
+
+    private final IStillImageCallback mStillImageCallback = new IStillImageCallback() {
+        @Override
+        public void onStillImage(byte[] data, int width, int height, int format) {
+            if (DEBUG)
+                Log.d(TAG, "onStillImage: " + width + "x" + height + " format=" + format + " " + data.length + " bytes");
+            final File file = pollPendingStillImage();
+            if (file == null) {
+                Log.w(TAG, "onStillImage: no pending request");
+                return;
+            }
+            // this is called on the native preview thread, decode and save on a worker thread
+            mStillImageExecutor.execute(() -> saveStillImage(file, data, width, height, format));
+        }
+
+        @Override
+        public void onStillImageError(int error) {
+            Log.w(TAG, "onStillImageError: " + error);
+            pollPendingStillImage();
+            runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                    "still image failed: " + error, Toast.LENGTH_SHORT).show());
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -135,6 +181,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        mStillImageExecutor.shutdownNow();
         clearCameraHelper();
     }
 
@@ -199,59 +246,154 @@ public class MainActivity extends AppCompatActivity {
 
     private void setListeners() {
         mBinding.fabPicture.setOnClickListener(v -> {
-            XXPermissions.with(this)
-                    .permission(Manifest.permission.MANAGE_EXTERNAL_STORAGE)
-                    .request((permissions, all) -> {
-                        takePicture();
-                    });
+            requestStoragePermission(false, this::takePicture);
         });
 
         mBinding.fabVideo.setOnClickListener(v -> {
-            XXPermissions.with(this)
-                    .permission(Manifest.permission.MANAGE_EXTERNAL_STORAGE)
-                    .permission(Manifest.permission.RECORD_AUDIO)
-                    .request((permissions, all) -> {
-                        toggleVideoRecord(!mIsRecording);
-                    });
+            // audio is recorded together with the video
+            requestStoragePermission(true, () -> toggleVideoRecord(!mIsRecording));
         });
         mBinding.fabGallery.setOnClickListener(v -> {
             startActivity(new Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI));
         });
         mBinding.fabPicture2.setOnClickListener(v -> {
-            File file = MediaStoreUtil.createMediaFile(MainActivity.this, MediaStoreUtil.dateFileName("Still", "jpg"));
-            tryStillImage(file);
+            requestStoragePermission(false, this::takeStillImage);
         });
     }
 
-    private void tryStillImage(final File file) {
-        Log.d(TAG, "tryStillImage: " + file.getAbsolutePath());
-        mCameraHelper.setStillImageCallback(new IStillImageCallback() {
-            @Override
-            public void onStillImage(byte[] data, int width, int height) {
-                Log.d(TAG, "onStillImage: ");
-                if (data == null || width <= 0 || height <= 0) return;
-                runOnUiThread(() -> Log.d(TAG, "onStillImage: " + width + "x" + height + " " + data.length + " bytes"));
-                try {
-                    // YUYV(4:2:2 packed) => ImageFormat.YUY2
-                    final YuvImage yuvImage = new YuvImage(
-                            data, ImageFormat.YUY2, width, height, null);
-                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(file)) {
-                        yuvImage.compressToJpeg(new Rect(0, 0, width, height), 100, fos);
-                    }
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            Toast.makeText(MainActivity.this, "Still image saved:" + file.getAbsolutePath(), Toast.LENGTH_SHORT).show();
-                            MediaStoreUtil.saveMediaStore(MainActivity.this, file.getAbsoluteFile(), (path, uri) -> {
-                            });
-                        }
-                    });
-                } catch (final Exception e) {
-                    Log.e(TAG, "onStillImage:", e);
+    /**
+     * The public Pictures/Movies directories are written with plain files, which needs
+     * WRITE_EXTERNAL_STORAGE before Android 10 and MANAGE_EXTERNAL_STORAGE from Android 10
+     * on. XXPermissions refuses to request both storage permissions in one request.
+     *
+     * @param withAudio also request RECORD_AUDIO, used when recording a video
+     * @param action    started when the permission request is answered
+     */
+    private void requestStoragePermission(boolean withAudio, Runnable action) {
+        final String storagePermission;
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            storagePermission = Manifest.permission.WRITE_EXTERNAL_STORAGE;
+        } else {
+            storagePermission = Manifest.permission.MANAGE_EXTERNAL_STORAGE;
+        }
+        final XXPermissions request = XXPermissions.with(this)
+                .permission(storagePermission);
+        if (withAudio) {
+            request.permission(Manifest.permission.RECORD_AUDIO);
+        }
+        request.request((permissions, all) -> action.run());
+    }
+
+    private void takeStillImage() {
+        final File file = MediaStoreUtil.createMediaFile(this,
+                MediaStoreUtil.dateFileName("Still", "jpg"));
+        if (DEBUG) Log.d(TAG, "takeStillImage: " + file.getAbsolutePath());
+
+        synchronized (mPendingStillImages) {
+            mPendingStillImages.add(file);
+        }
+        mCameraHelper.setStillImageCallback(mStillImageCallback);
+        mCameraHelper.triggerStillImage();
+    }
+
+    private File pollPendingStillImage() {
+        synchronized (mPendingStillImages) {
+            return mPendingStillImages.poll();
+        }
+    }
+
+    private void saveStillImage(final File file, final byte[] data,
+                                final int width, final int height, final int format) {
+        if (data == null || data.length == 0) {
+            return;
+        }
+        try {
+            if (format == IStillImageCallback.FORMAT_MJPEG) {
+                if (!isCompleteJpeg(data)) {
+                    /* the camera sometimes ends a still frame without EOF, the jpeg is cut */
+                    Log.w(TAG, "saveStillImage: incomplete jpeg, " + data.length + " bytes");
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                            "still image incomplete, please retake", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                // some cameras commit a jpeg still image, write it as it is
+                try (FileOutputStream fos = new FileOutputStream(file)) {
+                    fos.write(data);
+                }
+            } else {
+                if (width <= 0 || height <= 0) {
+                    return;
+                }
+                final YuvImage yuvImage = toYuvImage(data, width, height, format);
+                if (yuvImage == null) {
+                    Log.e(TAG, "saveStillImage: unsupported format " + format);
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                            "unsupported still image format: " + format, Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                try (FileOutputStream fos = new FileOutputStream(file)) {
+                    yuvImage.compressToJpeg(new Rect(0, 0, width, height), JPEG_QUALITY, fos);
                 }
             }
-        });
-        mCameraHelper.triggerStillImage();
+            runOnUiThread(() -> {
+                Toast.makeText(MainActivity.this,
+                        "Still image saved:" + file.getAbsolutePath(), Toast.LENGTH_SHORT).show();
+                try {
+                    MediaStoreUtil.saveMediaStore(MainActivity.this, file, (path, uri) -> {
+                    });
+                } catch (final Exception e) {
+                    Log.e(TAG, "saveMediaStore:", e);
+                }
+            });
+        } catch (final Exception e) {
+            Log.e(TAG, "saveStillImage:", e);
+        }
+    }
+
+    /**
+     * convert the raw still image to the YuvImage format that matches it,
+     * returns null when the format can not be handled here
+     */
+    private static YuvImage toYuvImage(byte[] data, int width, int height, int format) {
+        switch (format) {
+            case IStillImageCallback.FORMAT_YUYV:
+                return new YuvImage(data, ImageFormat.YUY2, width, height, null);
+            case IStillImageCallback.FORMAT_UYVY:
+                return new YuvImage(uyvyToYuyv(data), ImageFormat.YUY2, width, height, null);
+            case IStillImageCallback.FORMAT_NV21:
+                return new YuvImage(data, ImageFormat.NV21, width, height, null);
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * a jpeg still image is only complete when it starts with SOI and ends with EOI,
+     * a frame that ends without EOF from the camera is truncated
+     */
+    private static boolean isCompleteJpeg(byte[] data) {
+        if (data.length < 4) {
+            return false;
+        }
+        if ((data[0] & 0xFF) != 0xFF || (data[1] & 0xFF) != 0xD8) {
+            return false;
+        }
+        // allow a few bytes of padding after the EOI marker
+        for (int i = data.length - 2; i >= Math.max(0, data.length - 8); i--) {
+            if ((data[i] & 0xFF) == 0xFF && (data[i + 1] & 0xFF) == 0xD9) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] uyvyToYuyv(byte[] data) {
+        final byte[] out = new byte[data.length];
+        for (int i = 0; i + 1 < data.length; i += 2) {
+            out[i] = data[i + 1];
+            out[i + 1] = data[i];
+        }
+        return out;
     }
 
     private void showCameraControlsDialog() {
@@ -368,6 +510,9 @@ public class MainActivity extends AppCompatActivity {
         if (mCameraHelper != null) {
             mCameraHelper.release();
             mCameraHelper = null;
+        }
+        synchronized (mPendingStillImages) {
+            mPendingStillImages.clear();
         }
     }
 
@@ -582,7 +727,7 @@ public class MainActivity extends AppCompatActivity {
 //                mCameraHelper.getImageCaptureConfig().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY));
         mCameraHelper.setImageCaptureConfig(
                 mCameraHelper.getImageCaptureConfig()
-                        .setJpegCompressionQuality(100)
+                        .setJpegCompressionQuality(JPEG_QUALITY)
         );
     }
 

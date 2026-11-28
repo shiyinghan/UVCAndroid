@@ -62,7 +62,10 @@ UVCPreview::UVCPreview(uvc_device_handle_t *devh)
           callbackPixelBytes(2),
           preview_thread(0),
           capture_thread(0),
-          mStillImageCallbackObj(NULL) {
+          mStillImageCallbackObj(NULL),
+          mStillImageFormat(UVC_FRAME_FORMAT_UNKNOWN),
+          mStillImageWidth(0),
+          mStillImageHeight(0) {
 
     ENTER();
     istillimagecallback_fields.onStillImage = NULL;
@@ -76,6 +79,32 @@ UVCPreview::UVCPreview(uvc_device_handle_t *devh)
     EXIT();
 }
 
+/**
+ * delete a global reference of a callback object,
+ * attaching the current thread to the JavaVM when it is not a Java thread
+ */
+static void releaseCallbackRef(jobject obj) {
+    if (UNLIKELY(!obj)) {
+        return;
+    }
+    JavaVM *vm = getVM();
+    if (UNLIKELY(!vm)) {
+        return;
+    }
+    JNIEnv *env = getEnv();
+    bool attached = false;
+    if (!env) {
+        if (vm->AttachCurrentThread(&env, NULL) != JNI_OK) {
+            return;
+        }
+        attached = true;
+    }
+    env->DeleteGlobalRef(obj);
+    if (attached) {
+        vm->DetachCurrentThread();
+    }
+}
+
 UVCPreview::~UVCPreview() {
 
     ENTER();
@@ -85,10 +114,19 @@ UVCPreview::~UVCPreview() {
     if (mCaptureWindow)
         ANativeWindow_release(mCaptureWindow);
     mCaptureWindow = NULL;
-    mFrameCallbackObj = NULL;
-    iframecallback_fields.onFrame = NULL;
-    mStillImageCallbackObj = NULL;
-    istillimagecallback_fields.onStillImage = NULL;
+    /* stopPreview() joins the preview and the capture thread, so the callbacks are
+     * not in use anymore and the global references created by the JNI layer can be
+     * deleted, even when the Java side did not unregister them */
+    pthread_mutex_lock(&capture_mutex);
+    {
+        releaseCallbackRef(mFrameCallbackObj);
+        mFrameCallbackObj = NULL;
+        iframecallback_fields.onFrame = NULL;
+        releaseCallbackRef(mStillImageCallbackObj);
+        mStillImageCallbackObj = NULL;
+        istillimagecallback_fields.onStillImage = NULL;
+    }
+    pthread_mutex_unlock(&capture_mutex);
     clearPreviewFrame();
     clearCaptureFrame();
     clear_pool();
@@ -295,7 +333,7 @@ int UVCPreview::setStillImageCallback(JNIEnv *env, jobject still_image_callback_
                 if (LIKELY(clazz)) {
                     istillimagecallback_fields.onStillImage = env->GetMethodID(clazz,
                                                                                "onStillImage",
-                                                                               "([BII)V");
+                                                                               "([BIII)V");
                 } else {
                     LOGW("failed to get object class");
                 }
@@ -306,6 +344,9 @@ int UVCPreview::setStillImageCallback(JNIEnv *env, jobject still_image_callback_
                     mStillImageCallbackObj = still_image_callback_obj = NULL;
                 }
             }
+        } else if (still_image_callback_obj) {
+            /* same callback already registered, the newly created global ref is not used */
+            env->DeleteGlobalRef(still_image_callback_obj);
         }
     }
     pthread_mutex_unlock(&capture_mutex);
@@ -477,7 +518,6 @@ void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args)
 //#endif
 //        return;
 //    }
-    if (frame->is_still) LOGI("is_still uvc_preview_frame_callback");
     if (LIKELY(preview->isRunning())) {
         uvc_frame_t *copy = preview->get_frame(frame->data_bytes);
         if (UNLIKELY(!copy)) {
@@ -498,10 +538,16 @@ void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args)
 void UVCPreview::addPreviewFrame(uvc_frame_t *frame) {
 
     pthread_mutex_lock(&preview_mutex);
-    if (isRunning() && (previewFrames.size() < MAX_FRAME)) {
-        previewFrames.put(frame);
-        frame = NULL;
-        pthread_cond_signal(&preview_sync);
+    if (isRunning()) {
+        if (frame->is_still && (previewFrames.size() >= MAX_FRAME)) {
+            /* a still image must not be dropped, discard the oldest video frame */
+            recycle_frame(previewFrames.remove(0));
+        }
+        if (previewFrames.size() < MAX_FRAME) {
+            previewFrames.put(frame);
+            frame = NULL;
+            pthread_cond_signal(&preview_sync);
+        }
     }
     pthread_mutex_unlock(&preview_mutex);
     if (frame) {
@@ -542,29 +588,63 @@ void UVCPreview::clearPreviewFrame() {
 void UVCPreview::callStillImageCallback(uvc_frame_t *frame) {
 
 //    ENTER();
-    if (LIKELY(frame)) {
-        if (mStillImageCallbackObj && istillimagecallback_fields.onStillImage) {
-            JavaVM *vm = getVM();
-            JNIEnv *env;
-            bool attached = false;
-            if (vm->GetEnv((void **) &env, JNI_VERSION_1_6) != JNI_OK) {
-                vm->AttachCurrentThread(&env, NULL);
-                attached = true;
-            }
-            jbyteArray array = env->NewByteArray(frame->data_bytes);
-            if (LIKELY(array)) {
-                env->SetByteArrayRegion(array, 0, frame->data_bytes,
-                                        (const jbyte *) frame->data);
-                env->CallVoidMethod(mStillImageCallbackObj,
-                                    istillimagecallback_fields.onStillImage,
-                                    array, frame->width, frame->height);
-                env->ExceptionClear();
-                env->DeleteLocalRef(array);
-            }
-            if (attached) {
-                vm->DetachCurrentThread();
-            }
+    if (UNLIKELY(!frame)) {
+        return;
+    }
+
+    JavaVM *vm = getVM();
+    if (UNLIKELY(!vm)) {
+        return;
+    }
+
+    JNIEnv *env = getEnv();
+    bool attached = false;
+    if (!env) {
+        if (vm->AttachCurrentThread(&env, NULL) != JNI_OK) {
+            return;
         }
+        attached = true;
+    }
+
+    jobject callback_obj = NULL;
+    jmethodID on_still_image = NULL;
+    jint still_format = UVC_FRAME_FORMAT_UNKNOWN;
+    jint still_width = 0;
+    jint still_height = 0;
+    pthread_mutex_lock(&capture_mutex);
+    {
+        if (mStillImageCallbackObj && istillimagecallback_fields.onStillImage) {
+            /* the callback may be replaced while we are on this thread, so keep a
+             * local reference instead of holding the lock during the callback */
+            callback_obj = env->NewLocalRef(mStillImageCallbackObj);
+            on_still_image = istillimagecallback_fields.onStillImage;
+            still_format = mStillImageFormat;
+            still_width = mStillImageWidth;
+            still_height = mStillImageHeight;
+        }
+    }
+    pthread_mutex_unlock(&capture_mutex);
+
+    if (LIKELY(callback_obj && on_still_image)) {
+        /* the still image may have a different size than the video frame */
+        if (!still_width || !still_height) {
+            still_width = frame->width;
+            still_height = frame->height;
+        }
+        jbyteArray array = env->NewByteArray(frame->data_bytes);
+        if (LIKELY(array)) {
+            env->SetByteArrayRegion(array, 0, frame->data_bytes,
+                                    (const jbyte *) frame->data);
+            env->CallVoidMethod(callback_obj, on_still_image,
+                                array, still_width, still_height, still_format);
+            env->ExceptionClear();
+            env->DeleteLocalRef(array);
+        }
+        env->DeleteLocalRef(callback_obj);
+    }
+
+    if (attached) {
+        vm->DetachCurrentThread();
     }
 //    EXIT();
 }
@@ -575,10 +655,23 @@ void *UVCPreview::preview_thread_func(void *vptr_args) {
     ENTER();
     UVCPreview *preview = reinterpret_cast<UVCPreview *>(vptr_args);
     if (LIKELY(preview)) {
+        /* the still images are delivered on this thread, so attach it once for the
+         * whole preview session instead of on every still image. do not rely on the
+         * graphics stack attaching it when the first frame is drawn. */
+        JavaVM *vm = getVM();
+        JavaVMAttachArgs args;
+        args.version = JNI_VERSION_1_6;
+        args.name = (char *) "preview_thread";
+        args.group = NULL;
+        JNIEnv *env = NULL;
+        const bool attached = vm && (vm->AttachCurrentThread(&env, &args) == JNI_OK);
         uvc_stream_ctrl_t ctrl;
         result = preview->prepare_preview(&ctrl);
         if (LIKELY(!result)) {
             preview->do_preview(&ctrl);
+        }
+        if (attached) {
+            vm->DetachCurrentThread();
         }
     }
     PRE_EXIT();
@@ -629,7 +722,6 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
     ENTER();
 
 //    time_t c_start, c_end;
-    LOGI("is_still do_preview");
     uvc_frame_t *frame = NULL;
     uvc_frame_t *frame_yuv = NULL;
     uvc_frame_t *frame_mjpeg = NULL;
@@ -650,8 +742,11 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
                 frame_mjpeg = waitPreviewFrame();
                 if (LIKELY(frame_mjpeg)) {
                     if (frame_mjpeg->is_still) {
-                        LOGI("callStillImageCallback");
+                        /* a still image frame is not a video frame of this stream,
+                         * pass it to the callback and keep it out of the preview path */
                         callStillImageCallback(frame_mjpeg);
+                        recycle_frame(frame_mjpeg);
+                        continue;
                     }
 //                    frame = get_frame(frame_mjpeg->width * frame_mjpeg->height * 2);
                     frame = get_frame(
@@ -677,8 +772,9 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
                 frame_yuv = waitPreviewFrame();
                 if (LIKELY(frame_yuv)) {
                     if (frame_yuv->is_still) {
-                        LOGI("callStillImageCallback");
                         callStillImageCallback(frame_yuv);
+                        recycle_frame(frame_yuv);
+                        continue;
                     }
                     frame = get_frame(frame_yuv->width * frame_yuv->height * PREVIEW_PIXEL_BYTES);
 //                    c_start = clock();
@@ -991,15 +1087,27 @@ int UVCPreview::triggerStillImage() {
 
     uvc_still_ctrl_t still_ctrl;
     memset(&still_ctrl, 0, sizeof(still_ctrl));
+    enum uvc_frame_format still_format = UVC_FRAME_FORMAT_UNKNOWN;
+    int still_width = frameWidth;
+    int still_height = frameHeight;
     result = uvc_get_still_ctrl_format_size_uncompressed(mDeviceHandle, &ctrl, &still_ctrl,
-                                                         frameWidth, frameHeight);
+                                                         frameWidth, frameHeight,
+                                                         &still_format, &still_width, &still_height);
     if (UNLIKELY(result)) {
         LOGW("uvc_get_still_ctrl_format_size_uncompressed.failed err=%d", result);
         RETURN(result, int);
     }
-    LOGI("uvc_get_still_ctrl_format_size_uncompressed bInterfaceNumber=%d bFrameIndex=%d bFormatIndex=%d dwMaxVideoFrameSize=%d",
-         (int) still_ctrl.bInterfaceNumber, (int) still_ctrl.bFrameIndex,
-         (int) still_ctrl.bFormatIndex, (int) still_ctrl.dwMaxVideoFrameSize);
+    LOGI("still ctrl: if=%d format=%d frame=%d %dx%d dwMaxVideoFrameSize=%d dwMaxPayloadTransferSize=%d stillFormat=%d",
+         (int) still_ctrl.bInterfaceNumber, (int) still_ctrl.bFormatIndex,
+         (int) still_ctrl.bFrameIndex, still_width, still_height,
+         (int) still_ctrl.dwMaxVideoFrameSize,
+         (int) still_ctrl.dwMaxPayloadTransferSize, (int) still_format);
+
+    pthread_mutex_lock(&capture_mutex);
+    mStillImageFormat = still_format;
+    mStillImageWidth = still_width;
+    mStillImageHeight = still_height;
+    pthread_mutex_unlock(&capture_mutex);
 
     result = uvc_trigger_still(mDeviceHandle, &still_ctrl);
     if (UNLIKELY(result)) {

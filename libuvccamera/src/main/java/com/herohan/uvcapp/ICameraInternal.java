@@ -36,7 +36,7 @@ interface ICameraInternal {
 
     void setStillImageCallback(final IStillImageCallback callback);
 
-    void triggerStillImage();
+    int triggerStillImage();
 
     void openCamera(UVCParam param,
                     CameraPreviewConfig previewConfig,

@@ -12,18 +12,29 @@ import java.util.Date;
 public class SaveHelper {
 
     public static String BaseStoragePath = null;
+    public static String BasePhotoStoragePath = null;
+    public static String BaseVideoStoragePath = null;
 
     public static void checkBaseStoragePath() {
-        if (BaseStoragePath == null) {
-            String basePath = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).getAbsolutePath();
-            BaseStoragePath = basePath + File.separator + UVCUtils.getApplication().getPackageName();
+        if (BasePhotoStoragePath == null) {
+            BasePhotoStoragePath = getPublicStoragePath(Environment.DIRECTORY_PICTURES);
         }
+        if (BaseVideoStoragePath == null) {
+            BaseVideoStoragePath = getPublicStoragePath(Environment.DIRECTORY_MOVIES);
+        }
+        // kept for compatibility, photos and videos use different directories now
+        BaseStoragePath = BasePhotoStoragePath;
+    }
+
+    private static String getPublicStoragePath(String directory) {
+        String basePath = Environment.getExternalStoragePublicDirectory(directory).getAbsolutePath();
+        return basePath + File.separator + UVCUtils.getApplication().getPackageName();
     }
 
     public static String getSavePhotoPath() {
         checkBaseStoragePath();
 
-        String parentPath = BaseStoragePath + File.separator + TimeFormatter.format_yyyyMMdd(new Date()) + File.separator + "photo";
+        String parentPath = BasePhotoStoragePath + File.separator + TimeFormatter.format_yyyyMMdd(new Date()) + File.separator + "photo";
         File folder = new File(parentPath);
         if (!folder.exists()) {
             folder.mkdirs();
@@ -38,7 +49,7 @@ public class SaveHelper {
     public static String getSaveVideoPath() {
         checkBaseStoragePath();
 
-        String parentPath = BaseStoragePath + File.separator + TimeFormatter.format_yyyyMMdd(new Date()) + File.separator + "video";
+        String parentPath = BaseVideoStoragePath + File.separator + TimeFormatter.format_yyyyMMdd(new Date()) + File.separator + "video";
         File folder = new File(parentPath);
         if (!folder.exists()) {
             folder.mkdirs();

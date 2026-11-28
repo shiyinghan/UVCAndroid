@@ -321,13 +321,14 @@ class CameraConnectionService {
         }
 
         @Override
-        public void triggerStillImage(final UsbDevice device) {
+        public int triggerStillImage(final UsbDevice device) {
             if (DEBUG)
                 Log.d(TAG, LOG_PREFIX + "triggerStillImage:");
             final CameraInternal cameraInternal = getCamera(device);
             if (cameraInternal != null) {
-                cameraInternal.triggerStillImage();
+                return cameraInternal.triggerStillImage();
             }
+            return -1;
         }
 
         /**

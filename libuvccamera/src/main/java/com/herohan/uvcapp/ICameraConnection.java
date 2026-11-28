@@ -45,7 +45,7 @@ interface ICameraConnection {
 
     void setStillImageCallback(UsbDevice device, IStillImageCallback callback);
 
-    void triggerStillImage(UsbDevice device);
+    int triggerStillImage(UsbDevice device);
 
     void openCamera(UsbDevice device, UVCParam param,
                     CameraPreviewConfig previewConfig,

@@ -26,6 +26,7 @@ import com.serenegiant.utils.UVCUtils;
 import com.serenegiant.uvccamera.BuildConfig;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.WeakHashMap;
 
@@ -49,6 +50,29 @@ public class CameraHelper implements ICameraHelper {
     private CameraPreviewConfig mCameraPreviewConfig = new CameraPreviewConfig();
     private ImageCaptureConfig mImageCaptureConfig = new ImageCaptureConfig();
     private VideoCaptureConfig mVideoCaptureConfig = new VideoCaptureConfig();
+
+    private static final long STILL_IMAGE_TIMEOUT_MS = 5000;
+    private volatile IStillImageCallback mStillImageCallback;
+    /* still images are answered one at a time and in trigger order, so every
+     * request keeps its own timeout: a new trigger must not cancel the timeout
+     * of an earlier request that the device may never answer */
+    private final ArrayDeque<Runnable> mPendingStillImageTimeouts = new ArrayDeque<>();
+    private final IStillImageCallback mStillImageCallbackWrapper = new IStillImageCallback() {
+        @Override
+        public void onStillImage(byte[] data, int width, int height, int format) {
+            cancelPendingStillImageTimeout();
+            final IStillImageCallback callback = mStillImageCallback;
+            if (callback != null) {
+                callback.onStillImage(data, width, height, format);
+            }
+        }
+
+        @Override
+        public void onStillImageError(int error) {
+            cancelPendingStillImageTimeout();
+            notifyStillImageError(error);
+        }
+    };
 
     public CameraHelper() {
         if (DEBUG) Log.d(TAG, "Constructor:");
@@ -248,10 +272,15 @@ public class CameraHelper implements ICameraHelper {
     @Override
     public void setStillImageCallback(IStillImageCallback callback) {
         if (DEBUG) Log.d(TAG, "setStillImageCallback:" + callback);
+        mStillImageCallback = callback;
+        if (callback == null) {
+            clearPendingStillImageTimeouts();
+        }
         mAsyncHandler.post(() -> {
             if (mService != null && mUsbDevice != null) {
                 try {
-                    mService.setStillImageCallback(mUsbDevice, callback);
+                    mService.setStillImageCallback(mUsbDevice,
+                            callback != null ? mStillImageCallbackWrapper : null);
                 } catch (final Exception e) {
                     if (DEBUG) Log.e(TAG, "setStillImageCallback:", e);
                 }
@@ -263,14 +292,75 @@ public class CameraHelper implements ICameraHelper {
     public void triggerStillImage() {
         if (DEBUG) Log.d(TAG, "triggerStillImage:");
         mAsyncHandler.post(() -> {
+            /* the device may drop a trigger while it is still busy, so the
+             * request stays pending until the image or the timeout arrives.
+             * register the timeout before the trigger, the image may arrive
+             * before this method returns */
+            final Runnable timeout = new Runnable() {
+                @Override
+                public void run() {
+                    synchronized (mPendingStillImageTimeouts) {
+                        if (!mPendingStillImageTimeouts.remove(this)) {
+                            return;
+                        }
+                    }
+                    if (DEBUG) Log.w(TAG, "onStillImage: timeout");
+                    notifyStillImageError(IStillImageCallback.ERROR_TIMEOUT);
+                }
+            };
+            synchronized (mPendingStillImageTimeouts) {
+                mPendingStillImageTimeouts.add(timeout);
+            }
+            mMainHandler.postDelayed(timeout, STILL_IMAGE_TIMEOUT_MS);
+
+            int result = -1;
             if (mService != null && mUsbDevice != null) {
                 try {
-                    mService.triggerStillImage(mUsbDevice);
+                    result = mService.triggerStillImage(mUsbDevice);
                 } catch (final Exception e) {
                     if (DEBUG) Log.e(TAG, "triggerStillImage:", e);
                 }
             }
+            if (result != 0) {
+                synchronized (mPendingStillImageTimeouts) {
+                    mPendingStillImageTimeouts.remove(timeout);
+                }
+                mMainHandler.removeCallbacks(timeout);
+                notifyStillImageError(result);
+            }
         });
+    }
+
+    /**
+     * Drop the timeout of the oldest pending still image request, the device
+     * answers the requests in the order they were triggered.
+     */
+    private void cancelPendingStillImageTimeout() {
+        final Runnable timeout;
+        synchronized (mPendingStillImageTimeouts) {
+            timeout = mPendingStillImageTimeouts.poll();
+        }
+        if (timeout != null) {
+            mMainHandler.removeCallbacks(timeout);
+        }
+    }
+
+    private void clearPendingStillImageTimeouts() {
+        final Runnable[] timeouts;
+        synchronized (mPendingStillImageTimeouts) {
+            timeouts = mPendingStillImageTimeouts.toArray(new Runnable[0]);
+            mPendingStillImageTimeouts.clear();
+        }
+        for (final Runnable timeout : timeouts) {
+            mMainHandler.removeCallbacks(timeout);
+        }
+    }
+
+    private void notifyStillImageError(int error) {
+        final IStillImageCallback callback = mStillImageCallback;
+        if (callback != null) {
+            mMainHandler.post(() -> callback.onStillImageError(error));
+        }
     }
 
     @Override
@@ -460,6 +550,8 @@ public class CameraHelper implements ICameraHelper {
             }
 
             mUsbDevice = null;
+            mStillImageCallback = null;
+            clearPendingStillImageTimeouts();
 //            Watchdog.getInstance().removeThread(mAsyncHandler);
             mAsyncHandlerThread.quitSafely();
             mDetachedDeviceMap.clear();
@@ -483,6 +575,8 @@ public class CameraHelper implements ICameraHelper {
             }
 
             mUsbDevice = null;
+            mStillImageCallback = null;
+            clearPendingStillImageTimeouts();
 //            Watchdog.getInstance().removeThread(mAsyncHandler);
             mAsyncHandlerThread.quitSafely();
             mDetachedDeviceMap.clear();

@@ -290,9 +290,15 @@ static jint nativeSetStillImageCallback(JNIEnv *env, jobject thiz,
     jint result = JNI_ERR;
     ENTER();
     UVCCamera *camera = reinterpret_cast<UVCCamera *>(id_camera);
+    jobject still_image_callback_obj = env->NewGlobalRef(jIStillImageCallback);
     if (LIKELY(camera)) {
-        jobject still_image_callback_obj = env->NewGlobalRef(jIStillImageCallback);
         result = camera->setStillImageCallback(env, still_image_callback_obj);
+    }
+    if (UNLIKELY(result)) {
+        /* the native preview did not take the ownership of the global reference */
+        if (still_image_callback_obj) {
+            env->DeleteGlobalRef(still_image_callback_obj);
+        }
     }
     RETURN(result, jint);
 }

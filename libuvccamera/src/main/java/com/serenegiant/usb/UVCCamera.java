@@ -541,10 +541,22 @@ public class UVCCamera {
         }
     }
 
-    public void triggerStillImage() {
+    /**
+     * trigger a method 2 (in stream) still image capture.
+     * The image itself is delivered asynchronously to the callback set by
+     * {@link #setStillImageCallback(IStillImageCallback)}.
+     *
+     * @return 0 on success, a negative error code otherwise
+     * ({@link IStillImageCallback#ERROR_NOT_SUPPORTED} if the camera does not
+     * support method 2, {@link IStillImageCallback#ERROR_INVALID_MODE} if the
+     * still image could not be negotiated)
+     */
+    public int triggerStillImage() {
         if (mNativePtr != 0) {
-            nativeTriggerStillImage(mNativePtr);
+            return nativeTriggerStillImage(mNativePtr);
         }
+        if (DEBUG) Log.w(TAG, "triggerStillImage: camera is not opened");
+        return -1;
     }
 
     /**
