@@ -90,14 +90,13 @@ private:
     uvc_frame_t *captureQueu;            // keep latest frame
     jobject mFrameCallbackObj;
     convFunc_t mFrameCallbackFunc;
+    convFunc_t mFrameCallbackFuncI420;
     Fields_iframecallback iframecallback_fields;
     int mPixelFormat;
     size_t callbackPixelBytes;
 //
     jobject mStillImageCallbackObj;
     Fields_istillimagecallback istillimagecallback_fields;
-    enum uvc_frame_format mStillImageFormat;
-    int mStillImageWidth, mStillImageHeight;
 // improve performance by reducing memory allocation
     pthread_mutex_t pool_mutex;
     ObjectArray<uvc_frame_t *> mFramePool;
@@ -147,8 +146,6 @@ private:
     void do_capture_callback(JNIEnv *env, uvc_frame_t *frame);
 
     void callbackPixelFormatChanged();
-
-    void callStillImageCallback(uvc_frame_t *frame);
 
 public:
     UVCPreview(uvc_device_handle_t *devh);
