@@ -1,0 +1,75 @@
+# Android build config for the upstream libuvc submodule (tag v0.0.9).
+#
+# Upstream 0.0.9 ships no Android build files, so the module definition lives
+# here.  A generated libuvc_config.h is provided by this directory instead of
+# the CMake configure step.
+
+UVC_ROOT := $(call my-dir)/../../libuvc
+UVC_GLUE_INCLUDES := $(call my-dir)/include
+
+######################################################################
+# libuvc_static.a
+######################################################################
+LOCAL_PATH := $(UVC_ROOT)
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := libuvc_static
+
+LOCAL_C_INCLUDES := \
+    $(UVC_ROOT)/include \
+    $(UVC_ROOT)/include/libuvc \
+    $(UVC_ROOT)/src \
+    $(UVC_GLUE_INCLUDES)
+
+LOCAL_EXPORT_C_INCLUDES := \
+    $(UVC_ROOT)/include \
+    $(UVC_ROOT)/include/libuvc \
+    $(UVC_GLUE_INCLUDES)
+
+LOCAL_CFLAGS := -DANDROID_NDK $(LOCAL_C_INCLUDES:%=-I%)
+LOCAL_CFLAGS += -O3 -fstrict-aliasing -fprefetch-loop-arrays
+
+LOCAL_ARM_MODE := arm
+
+LOCAL_SHARED_LIBRARIES := jpeg-turbo212 libusb1.0
+
+LOCAL_SRC_FILES := \
+    src/ctrl.c \
+    src/ctrl-gen.c \
+    src/device.c \
+    src/diag.c \
+    src/frame.c \
+    src/frame-mjpeg.c \
+    src/init.c \
+    src/misc.c \
+    src/stream.c
+
+LOCAL_DISABLE_FATAL_LINKER_WARNINGS := true
+
+include $(BUILD_STATIC_LIBRARY)
+
+######################################################################
+# libuvc.so
+######################################################################
+LOCAL_PATH := $(call my-dir)
+include $(CLEAR_VARS)
+
+LOCAL_MODULE := uvc
+LOCAL_MODULE_FILENAME := libuvc
+
+LOCAL_EXPORT_C_INCLUDES := \
+    $(UVC_ROOT)/include \
+    $(UVC_ROOT)/include/libuvc \
+    $(UVC_GLUE_INCLUDES)
+
+LOCAL_WHOLE_STATIC_LIBRARIES := libuvc_static
+LOCAL_SHARED_LIBRARIES := jpeg-turbo212 libusb1.0
+
+LOCAL_LDLIBS := -llog -landroid
+
+LOCAL_DISABLE_FATAL_LINKER_WARNINGS := true
+
+LOCAL_LDFLAGS += -Wl,-z,max-page-size=16384
+LOCAL_LDFLAGS += -Wl,-z,common-page-size=16384
+
+include $(BUILD_SHARED_LIBRARY)

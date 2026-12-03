@@ -1,0 +1,20 @@
+[submodule "libuvccamera/src/main/jni/libuvc"]
+	path = libuvccamera/src/main/jni/libuvc
+	url = https://github.com/DuLerWeil/libuvc.git
+	branch = uvc-android
+[submodule "libuvccamera/src/main/jni/libusb"]
+	path = libuvccamera/src/main/jni/libusb
+	url = https://github.com/DuLerWeil/libusb.git
+	branch = uvc-android
+[submodule "libuvccamera/src/main/jni/libjpeg-turbo"]
+	path = libuvccamera/src/main/jni/libjpeg-turbo
+	url = https://github.com/DuLerWeil/libjpeg-turbo.git
+	branch = uvc-android
+[submodule "libuvccamera/src/main/jni/libyuv"]
+	path = libuvccamera/src/main/jni/libyuv
+	url = https://github.com/DuLerWeil/libyuv.git
+	branch = uvc-android
+[submodule "libuvccamera/src/main/jni/rapidjson"]
+	path = libuvccamera/src/main/jni/rapidjson
+	url = https://github.com/DuLerWeil/rapidjson.git
+	branch = uvc-android
