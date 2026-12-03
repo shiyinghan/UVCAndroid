@@ -30,6 +30,11 @@ android {
     namespace 'com.serenegiant.uvccamera'
     compileSdkVersion versionCompiler
 
+    // Keep the NDK version used by CI (.github/workflows/android-ci.yml) and
+    // local builds in sync; this is the version the merged native libraries
+    // were verified with.
+    ndkVersion "27.0.12077973"
+
     compileOptions {
         sourceCompatibility javaSourceCompatibility
         targetCompatibility javaTargetCompatibility
