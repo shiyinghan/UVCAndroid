@@ -115,8 +115,8 @@ public class UVCControl {
     //--------------------------------------------------------------------------------
 
     static {
-        System.loadLibrary("jpeg-turbo212");
-        System.loadLibrary("usb1.0");
+        System.loadLibrary("jpeg-turbo");
+        System.loadLibrary("usb");
         System.loadLibrary("uvc");
         System.loadLibrary("UVCCamera");
     }
@@ -1873,6 +1873,44 @@ public class UVCControl {
     }
 
     //--------------------------------------------------------------------------------
+    /**
+     * Get the extension units (XU) exposed by the camera as a JSON array.
+     * Each item contains unitId, guid and bmControls (hex string).
+     */
+    public String getExtensionUnits() {
+        return mNativePtr != 0 ? nativeGetExtensionUnits(mNativePtr) : null;
+    }
+
+    /**
+     * Get the length of a vendor specific XU control.
+     * @return control length in bytes, or a negative error code
+     */
+    public int getXUControlLength(final int unit, final int selector) {
+        return mNativePtr != 0 ? nativeGetXUControlLength(mNativePtr, unit, selector) : -1;
+    }
+
+    /**
+     * Read a vendor specific XU control with GET_CUR.
+     * @return the control data, or null on failure
+     */
+    public byte[] getXUControl(final int unit, final int selector, final int length) {
+        if (mNativePtr == 0 || length <= 0)
+            return null;
+        final byte[] data = new byte[length];
+        final int result = nativeGetXUControl(mNativePtr, unit, selector, data, length);
+        return result > 0 ? data : null;
+    }
+
+    /**
+     * Write a vendor specific XU control with SET_CUR.
+     * @return the number of bytes transferred, or a negative error code
+     */
+    public int setXUControl(final int unit, final int selector, final byte[] data) {
+        if (mNativePtr == 0 || data == null || data.length <= 0)
+            return -1;
+        return nativeSetXUControl(mNativePtr, unit, selector, data, data.length);
+    }
+
     private native long nativeGetCameraTerminalControls(final long id_camera);
 
     private native long nativeGetProcessingUnitControls(final long id_camera);
@@ -2105,6 +2143,16 @@ public class UVCControl {
     private native int nativeSetContrastAuto(final long id_camera, final boolean contrastAuto);
 
     private native int nativeGetContrastAuto(final long id_camera);
+
+    private native String nativeGetExtensionUnits(final long id_camera);
+
+    private native int nativeGetXUControlLength(final long id_camera, final int unit, final int selector);
+
+    private native int nativeGetXUControl(final long id_camera, final int unit, final int selector,
+                                          final byte[] data, final int length);
+
+    private native int nativeSetXUControl(final long id_camera, final int unit, final int selector,
+                                          final byte[] data, final int length);
 
     //--------------------------------------------------------------------------------
 }

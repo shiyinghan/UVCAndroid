@@ -35,6 +35,7 @@
 
 #include <jni.h>
 #include <android/native_window_jni.h>
+#include <android/log.h>
 
 #include "libUVCCamera.h"
 #include "UVCCamera.h"
@@ -138,6 +139,30 @@ static void nativeDestroy(JNIEnv *env, jobject thiz,
 }
 
 //======================================================================
+// forward libusb internal log to logcat
+static void LIBUSB_CALL uvc_libusb_log_cb(libusb_context *ctx, enum libusb_log_level level,
+                                          const char *str) {
+    int prio;
+    switch (level) {
+        case LIBUSB_LOG_LEVEL_ERROR:
+            prio = ANDROID_LOG_ERROR;
+            break;
+        case LIBUSB_LOG_LEVEL_WARNING:
+            prio = ANDROID_LOG_WARN;
+            break;
+        case LIBUSB_LOG_LEVEL_INFO:
+            prio = ANDROID_LOG_INFO;
+            break;
+        case LIBUSB_LOG_LEVEL_DEBUG:
+            prio = ANDROID_LOG_DEBUG;
+            break;
+        default:
+            prio = ANDROID_LOG_VERBOSE;
+            break;
+    }
+    __android_log_print(prio, "libusb", "%s", str);
+}
+
 // connect camera
 static jint nativeConnect(JNIEnv *env, jobject thiz, ID_TYPE id_camera, jint fd, jint quirks) {
 
@@ -145,7 +170,9 @@ static jint nativeConnect(JNIEnv *env, jobject thiz, ID_TYPE id_camera, jint fd,
     int result = JNI_ERR;
     UVCCamera *camera = reinterpret_cast<UVCCamera *>(id_camera);
     if (LIKELY(camera && (fd > 0))) {
-//		libusb_set_debug(NULL, LIBUSB_LOG_LEVEL_DEBUG);
+        // the options are applied to the libusb context created by the following uvc_init()
+        libusb_set_option(NULL, LIBUSB_OPTION_LOG_LEVEL, LIBUSB_LOG_LEVEL_WARNING);
+        libusb_set_option(NULL, LIBUSB_OPTION_LOG_CB, uvc_libusb_log_cb);
         result = camera->connect(fd, quirks);
     }
     RETURN(result, jint);
