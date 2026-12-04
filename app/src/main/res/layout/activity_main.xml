@@ -35,6 +35,30 @@
             android:layout_centerInParent="true"
             android:visibility="invisible" />
 
+        <!-- 方向标记：相机原始画面右上角的手型图标，食指朝向和镜像跟随预览旋转/翻转 -->
+        <RelativeLayout
+            android:id="@+id/layoutDirectionMarks"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_alignTop="@id/viewMainPreview"
+            android:layout_alignBottom="@id/viewMainPreview"
+            android:layout_alignLeft="@id/viewMainPreview"
+            android:layout_alignRight="@id/viewMainPreview"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/ivDirectionMark"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_alignParentTop="true"
+                android:layout_alignParentRight="true"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/bg_direction_mark"
+                android:padding="5dp"
+                android:src="@drawable/ic_direction_hand" />
+        </RelativeLayout>
+
         <TextView
             android:id="@+id/tvConnectUSBCameraTip"
             android:layout_width="wrap_content"

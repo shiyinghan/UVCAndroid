@@ -48,6 +48,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.TextureView;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
@@ -93,9 +94,15 @@ public class MainActivity extends AppCompatActivity {
     private int mPreviewHeight = DEFAULT_HEIGHT;
 
     /**
-     * 该 USB 相机的画面上下颠倒，默认旋转 180 度让预览和拍照（跟随预览矩阵取帧）都方向正确
+     * 默认不旋转也不镜像，预览和拍照都按相机上报的原始画面输出
      */
-    private int mPreviewRotation = 180;
+    private int mPreviewRotation = 0;
+
+    /**
+     * 预览当前的镜像状态。RendererHolder.setMirrorMode 是异或语义，这里同步跟踪，
+     * 标记才能和实际显示的镜像保持一致
+     */
+    private int mMirrorMode = MirrorMode.MIRROR_NORMAL;
 
     private ICameraHelper mCameraHelper;
 
@@ -399,7 +406,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * 相机的静止图像和预览一样上下颠倒，按当前预览旋转角度转正后写入文件
+     * 静止图像按当前预览旋转角度处理后写入文件，默认不旋转即原样保存
      */
     private void writeRotatedJpeg(@NonNull byte[] jpegData, @NonNull File file) throws IOException {
         final Bitmap source = BitmapFactory.decodeByteArray(jpegData, 0, jpegData.length);
@@ -545,23 +552,54 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if (mCameraHelper != null) {
+            // setPreviewConfig 会同时应用配置里的镜像（RendererHolder 按异或处理），
+            // 所以旋转时也要按同样的规则更新镜像状态
+            applyMirrorMode(mCameraHelper.getPreviewConfig().getMirror());
             mCameraHelper.setPreviewConfig(
                     mCameraHelper.getPreviewConfig().setRotation(mPreviewRotation));
         }
+        updatePreviewAspectRatio();
+        updateDirectionMark();
     }
 
     private void flipHorizontally() {
         if (mCameraHelper != null) {
             mCameraHelper.setPreviewConfig(
                     mCameraHelper.getPreviewConfig().setMirror(MirrorMode.MIRROR_HORIZONTAL));
+            applyMirrorMode(MirrorMode.MIRROR_HORIZONTAL);
         }
+        updateDirectionMark();
     }
 
     private void flipVertically() {
         if (mCameraHelper != null) {
             mCameraHelper.setPreviewConfig(
                     mCameraHelper.getPreviewConfig().setMirror(MirrorMode.MIRROR_VERTICAL));
+            applyMirrorMode(MirrorMode.MIRROR_VERTICAL);
         }
+        updateDirectionMark();
+    }
+
+    /**
+     * RendererHolder.setMirrorMode 的语义是：传 MIRROR_NORMAL 复位，其它值按位异或
+     */
+    private void applyMirrorMode(int mode) {
+        if (mode == MirrorMode.MIRROR_NORMAL) {
+            mMirrorMode = MirrorMode.MIRROR_NORMAL;
+        } else {
+            mMirrorMode ^= mode;
+        }
+    }
+
+    /**
+     * 手型标记固定在相机原始画面的右上角，食指朝向和左右/上下镜像跟随预览变化，
+     * 用来表示当前画面的方向以及是否翻转
+     */
+    private void updateDirectionMark() {
+        final ImageView mark = mBinding.ivDirectionMark;
+        mark.setRotation(mPreviewRotation);
+        mark.setScaleX((mMirrorMode & MirrorMode.MIRROR_HORIZONTAL) != 0 ? -1f : 1f);
+        mark.setScaleY((mMirrorMode & MirrorMode.MIRROR_VERTICAL) != 0 ? -1f : 1f);
     }
 
     private void checkCameraHelper() {
@@ -575,6 +613,7 @@ public class MainActivity extends AppCompatActivity {
         if (mCameraHelper == null) {
             mCameraHelper = new CameraHelper();
             mCameraHelper.setStateCallback(mStateCallback);
+            mMirrorMode = MirrorMode.MIRROR_NORMAL;
 
             setCustomImageCaptureConfig();
             setCustomVideoCaptureConfig();
@@ -596,7 +635,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void initPreviewView() {
-        mBinding.viewMainPreview.setAspectRatio(mPreviewWidth, mPreviewHeight);
+        updatePreviewAspectRatio();
         mBinding.viewMainPreview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override
             public void onSurfaceTextureAvailable(@NonNull SurfaceTexture surface, int width, int height) {
@@ -821,13 +860,29 @@ public class MainActivity extends AppCompatActivity {
         mPreviewWidth = size.width;
         mPreviewHeight = size.height;
         // Set the aspect ratio of TextureView to match the aspect ratio of the camera
-        mBinding.viewMainPreview.setAspectRatio(mPreviewWidth, mPreviewHeight);
+        updatePreviewAspectRatio();
+    }
+
+    /**
+     * 预览旋转 90/270 度后画面的宽高互换，视图宽高比要跟着换，
+     * 否则竖屏下仍按取流方向的横图比例布局，旋转后画面两侧会留黑
+     */
+    private void updatePreviewAspectRatio() {
+        final int rotation = ((mPreviewRotation % 360) + 360) % 360;
+        if (rotation == 90 || rotation == 270) {
+            mBinding.viewMainPreview.setAspectRatio(mPreviewHeight, mPreviewWidth);
+        } else {
+            mBinding.viewMainPreview.setAspectRatio(mPreviewWidth, mPreviewHeight);
+        }
     }
 
     private void updateUIControls() {
         runOnUiThread(() -> {
             if (mIsCameraConnected) {
                 mBinding.viewMainPreview.setVisibility(View.VISIBLE);
+                mBinding.layoutDirectionMarks.setVisibility(View.VISIBLE);
+                // 等预览布局完成后再按实际尺寸摆放图标
+                mBinding.layoutDirectionMarks.post(this::updateDirectionMark);
                 mBinding.tvConnectUSBCameraTip.setVisibility(View.GONE);
 
                 mBinding.fabPicture2.setVisibility(View.VISIBLE);
@@ -844,6 +899,7 @@ public class MainActivity extends AppCompatActivity {
 
             } else {
                 mBinding.viewMainPreview.setVisibility(View.GONE);
+                mBinding.layoutDirectionMarks.setVisibility(View.GONE);
                 mBinding.tvConnectUSBCameraTip.setVisibility(View.VISIBLE);
 
                 mBinding.fabPicture2.setVisibility(View.GONE);
