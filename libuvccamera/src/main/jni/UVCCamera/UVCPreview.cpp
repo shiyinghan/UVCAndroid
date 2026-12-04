@@ -569,7 +569,9 @@ int UVCPreview::stopPreview() {
 // variable length formats (e.g. MJPEG) or unknown formats so that the size check is skipped
 static size_t get_expected_frame_bytes(const uvc_frame_t *frame) {
     const size_t pixels = (size_t) frame->width * (size_t) frame->height;
-    switch (frame->frame_format) {
+    // RGBX/RGB565 是 uvc_compat.h 中基于整型的伪枚举值，转成 int 再 switch，
+    // 避免 clang -Wswitch 报 case 值不在 enum uvc_frame_format 中
+    switch ((int) frame->frame_format) {
         case UVC_FRAME_FORMAT_YUYV:
         case UVC_FRAME_FORMAT_UYVY:
         case UVC_FRAME_FORMAT_RGB565:

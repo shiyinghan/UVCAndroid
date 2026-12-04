@@ -463,7 +463,9 @@ int uvc_any2rgbx(uvc_frame_t *in, uvc_frame_t *out) {
     if (!in || !out)
         return UVC_ERROR_INVALID_PARAM;
 
-    switch (in->frame_format) {
+    // RGBX 是 uvc_compat.h 中基于整型的伪枚举值，转成 int 再 switch，
+    // 避免 clang -Wswitch 报 case 值不在 enum uvc_frame_format 中
+    switch ((int) in->frame_format) {
         case UVC_FRAME_FORMAT_MJPEG:
             return uvc_mjpeg2rgbx_tj(in, out);
         case UVC_FRAME_FORMAT_RGBX:
