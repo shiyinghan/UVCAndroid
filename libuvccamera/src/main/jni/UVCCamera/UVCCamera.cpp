@@ -94,6 +94,8 @@ int UVCCamera::connect(int fd, int quirks) {
     }
     if (!mDeviceHandle && fd) {
         if (UNLIKELY(!mContext)) {
+            // 通过 fd wrap 打开设备，无需枚举；无 root 时 sysfs/usbfs 不可读会导致 libusb_init 失败
+            libusb_set_option(NULL, LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
             result = uvc_init(&mContext, NULL);
             if (UNLIKELY(result < 0)) {
                 LOGD("failed to init libuvc");
