@@ -12,6 +12,11 @@
     
     <string name="saved_preview_size">saved_preview_size</string>
 
+    <string name="fab_light_on">Turn off the light</string>
+    <string name="fab_light_off">Turn on the light</string>
+    <string name="light_not_available">Light control is not supported on this device</string>
+    <string name="light_control_failed">Failed to control the light, root permission is required</string>
+
     <string name="main_connect_usb_tip">Connect the USB camera</string>
 
     <string name="device_list_dialog_title">Device</string>

@@ -97,6 +97,15 @@ static void boostStreamingThread() {
     }
 }
 
+/**
+ * 单调时钟毫秒值，用于帧率统计
+ */
+static inline long now_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 UVCPreview::UVCPreview(uvc_device_handle_t *devh)
         : mPreviewWindow(NULL),
           mCaptureWindow(NULL),
@@ -118,6 +127,10 @@ UVCPreview::UVCPreview(uvc_device_handle_t *devh)
           mFrameCallbackFunc(NULL),
           mFrameCallbackFuncI420(NULL),
           callbackPixelBytes(2),
+          statRecvFrames(0),
+          statRecvStartMs(0),
+          statDrawnFrames(0),
+          statDrawnStartMs(0),
           preview_thread(0),
           capture_thread(0),
           mStillImageCallbackObj(NULL) {
@@ -597,6 +610,40 @@ static size_t get_expected_frame_bytes(const uvc_frame_t *frame) {
 
 void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args) {
     UVCPreview *preview = reinterpret_cast<UVCPreview *>(vptr_args);
+    // debug: report the frames arriving from the camera, including broken ones
+    {
+        static long dbgCb = 0;
+        static long dbgDrop = 0;
+        dbgCb++;
+        bool broken = UNLIKELY(!preview->isRunning() || !frame || !frame->frame_format
+                               || !frame->data || !frame->data_bytes);
+        if (!broken) {
+            const size_t expected_bytes = get_expected_frame_bytes(frame);
+            broken = (frame->width != preview->frameWidth) || (frame->height != preview->frameHeight)
+                     || (expected_bytes && (frame->data_bytes < expected_bytes));
+        }
+        if (broken) {
+            if (++dbgDrop <= 10) {
+                __android_log_print(ANDROID_LOG_INFO, "UVC_FPS",
+                                    "cb drop#%ld fmt=%d %dx%d bytes=%u running=%d expect=%dx%d",
+                                    dbgDrop,
+                                    frame ? (int) frame->frame_format : -1,
+                                    frame ? (int) frame->width : -1,
+                                    frame ? (int) frame->height : -1,
+                                    frame ? (unsigned) frame->data_bytes : 0,
+                                    preview->isRunning() ? 1 : 0,
+                                    preview->frameWidth, preview->frameHeight);
+            }
+            return;
+        }
+        if (dbgCb <= 5 || dbgCb % 120 == 0) {
+            __android_log_print(ANDROID_LOG_INFO, "UVC_FPS",
+                                "cb#%ld fmt=%d %dx%d bytes=%u",
+                                dbgCb, (int) frame->frame_format,
+                                (int) frame->width, (int) frame->height,
+                                (unsigned) frame->data_bytes);
+        }
+    }
     if UNLIKELY(!preview->isRunning() || !frame || !frame->frame_format || !frame->data ||
                 !frame->data_bytes)
         return;
@@ -627,6 +674,23 @@ void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args)
             return;
         }
         preview->addPreviewFrame(copy);
+    }
+    // debug: count the frames delivered by the camera, including the frames the
+    // preview pipeline is not able to draw, and log the rate every 2 seconds
+    {
+        const long now = now_ms();
+        if (preview->statRecvStartMs == 0) {
+            preview->statRecvStartMs = now;
+        }
+        preview->statRecvFrames++;
+        const long elapsed = now - preview->statRecvStartMs;
+        if (elapsed >= 2000) {
+            __android_log_print(ANDROID_LOG_INFO, "UVC_FPS",
+                                "recv fps=%.2f frames=%ld elapsed=%ldms",
+                                preview->statRecvFrames * 1000.0f / elapsed, preview->statRecvFrames, elapsed);
+            preview->statRecvFrames = 0;
+            preview->statRecvStartMs = now;
+        }
     }
 }
 
@@ -758,9 +822,15 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
     uvc_frame_t *frame_mjpeg = NULL;
     int result = uvc_start_streaming(
             mDeviceHandle, ctrl, uvc_preview_frame_callback, (void *) this, 0);
+    __android_log_print(ANDROID_LOG_INFO, "UVC_FPS", "start_streaming result=%d", result);
 
     if (LIKELY(!result)) {
         clearPreviewFrame();
+        // debug: restart the frame rate statistics for the new preview session
+        statRecvFrames = 0;
+        statRecvStartMs = 0;
+        statDrawnFrames = 0;
+        statDrawnStartMs = 0;
         pthread_create(&capture_thread, NULL, capture_thread_func, (void *) this);
         pthread_setname_np(capture_thread, "capture_thread");
 
@@ -883,7 +953,22 @@ void UVCPreview::draw_preview_one(uvc_frame_t *frame, ANativeWindow **window) {
     pthread_mutex_lock(&preview_mutex);
     {
         if (LIKELY(*window != NULL)) {
-            copyToSurface(frame, window);
+            if (LIKELY(copyToSurface(frame, window) == 0)) {
+                // debug: count the frames actually drawn to the preview surface
+                const long now = now_ms();
+                if (statDrawnStartMs == 0) {
+                    statDrawnStartMs = now;
+                }
+                statDrawnFrames++;
+                const long elapsed = now - statDrawnStartMs;
+                if (elapsed >= 2000) {
+                    __android_log_print(ANDROID_LOG_INFO, "UVC_FPS",
+                                        "draw fps=%.2f frames=%ld elapsed=%ldms",
+                                        statDrawnFrames * 1000.0f / elapsed, statDrawnFrames, elapsed);
+                    statDrawnFrames = 0;
+                    statDrawnStartMs = now;
+                }
+            }
         }
     }
     pthread_mutex_unlock(&preview_mutex);

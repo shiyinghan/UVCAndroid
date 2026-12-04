@@ -3,7 +3,10 @@ package com.herohan.uvcapp.activity;
 import android.Manifest;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.ImageFormat;
+import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.graphics.YuvImage;
@@ -35,6 +38,7 @@ import com.herohan.uvcapp.fragment.CameraControlsDialogFragment;
 import com.herohan.uvcapp.fragment.DeviceListDialogFragment;
 import com.herohan.uvcapp.fragment.VideoFormatDialogFragment;
 import com.herohan.uvcapp.utils.SaveHelper;
+import com.herohan.uvcapp.utils.UvcLightController;
 
 import android.os.SystemClock;
 import android.provider.MediaStore;
@@ -46,10 +50,14 @@ import android.view.TextureView;
 import android.view.View;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.text.DecimalFormat;
 import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.List;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ExecutorService;
@@ -84,7 +92,10 @@ public class MainActivity extends AppCompatActivity {
      */
     private int mPreviewHeight = DEFAULT_HEIGHT;
 
-    private int mPreviewRotation = 0;
+    /**
+     * 该 USB 相机的画面上下颠倒，默认旋转 180 度让预览和拍照（跟随预览矩阵取帧）都方向正确
+     */
+    private int mPreviewRotation = 180;
 
     private ICameraHelper mCameraHelper;
 
@@ -97,6 +108,13 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean mIsRecording = false;
     private boolean mIsCameraConnected = false;
+    /** 补光灯当前是否点亮 */
+    private boolean mLightOn = false;
+
+    /** 调试用：遍历全部预览档位的标记文件（位于 App 私有目录），存在时启动遍历 */
+    private static final String SWEEP_FLAG_FILE = "uvc_sweep";
+    /** 调试用：记录已完成的档位数量，设备重启后从下一个档位继续 */
+    private static final String SWEEP_PROGRESS_FILE = "uvc_sweep_progress";
 
     private CameraControlsDialogFragment mControlsDialog;
     private DeviceListDialogFragment mDeviceListDialog;
@@ -155,7 +173,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
 
-        if (intent.getAction().equals(UsbManager.ACTION_USB_DEVICE_ATTACHED)) {
+        if (intent != null && UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
             if (!mIsCameraConnected) {
                 mUsbDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                 selectDevice(mUsbDevice);
@@ -181,6 +199,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (mLightOn && isFinishing()) {
+            // 退出时只做一次同步尝试，避免等待 root 授权阻塞销毁流程
+            UvcLightController.setLightDirect(false, 0);
+            mLightOn = false;
+        }
         mStillImageExecutor.shutdownNow();
         clearCameraHelper();
     }
@@ -259,6 +282,32 @@ public class MainActivity extends AppCompatActivity {
         mBinding.fabPicture2.setOnClickListener(v -> {
             requestStoragePermission(false, this::takeStillImage);
         });
+        mBinding.fabLight.setOnClickListener(v -> toggleLight());
+    }
+
+    /**
+     * 补光灯挂在定制手持设备的 /sys/handpic/periph 上，与相机出流无关
+     */
+    private void toggleLight() {
+        if (!UvcLightController.isAvailable()) {
+            Toast.makeText(this, R.string.light_not_available, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final boolean on = !mLightOn;
+        // 直接写被拒绝时会申请 root 权限，期间禁用按钮防重复点击
+        mBinding.fabLight.setEnabled(false);
+        UvcLightController.setLight(on, 100, success -> {
+            mBinding.fabLight.setEnabled(true);
+            if (!success) {
+                Toast.makeText(this, R.string.light_control_failed, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            mLightOn = on;
+            mBinding.fabLight.setImageResource(
+                    on ? R.drawable.ic_action_light_on : R.drawable.ic_action_light);
+            mBinding.fabLight.setContentDescription(
+                    getString(on ? R.string.fab_light_on : R.string.fab_light_off));
+        });
     }
 
     /**
@@ -316,10 +365,8 @@ public class MainActivity extends AppCompatActivity {
                             "still image incomplete, please retake", Toast.LENGTH_SHORT).show());
                     return;
                 }
-                // some cameras commit a jpeg still image, write it as it is
-                try (FileOutputStream fos = new FileOutputStream(file)) {
-                    fos.write(data);
-                }
+                // some cameras commit a jpeg still image, the frame is rotated to match the preview
+                writeRotatedJpeg(data, file);
             } else {
                 if (width <= 0 || height <= 0) {
                     return;
@@ -331,8 +378,9 @@ public class MainActivity extends AppCompatActivity {
                             "unsupported still image format: " + format, Toast.LENGTH_SHORT).show());
                     return;
                 }
-                try (FileOutputStream fos = new FileOutputStream(file)) {
-                    yuvImage.compressToJpeg(new Rect(0, 0, width, height), JPEG_QUALITY, fos);
+                try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                    yuvImage.compressToJpeg(new Rect(0, 0, width, height), JPEG_QUALITY, out);
+                    writeRotatedJpeg(out.toByteArray(), file);
                 }
             }
             runOnUiThread(() -> {
@@ -347,6 +395,34 @@ public class MainActivity extends AppCompatActivity {
             });
         } catch (final Exception e) {
             Log.e(TAG, "saveStillImage:", e);
+        }
+    }
+
+    /**
+     * 相机的静止图像和预览一样上下颠倒，按当前预览旋转角度转正后写入文件
+     */
+    private void writeRotatedJpeg(@NonNull byte[] jpegData, @NonNull File file) throws IOException {
+        final Bitmap source = BitmapFactory.decodeByteArray(jpegData, 0, jpegData.length);
+        if (source == null) {
+            throw new IOException("failed to decode still image");
+        }
+        final int rotation = ((mPreviewRotation % 360) + 360) % 360;
+        Bitmap target = source;
+        if (rotation != 0) {
+            final Matrix matrix = new Matrix();
+            matrix.postRotate(rotation);
+            target = Bitmap.createBitmap(source, 0, 0,
+                    source.getWidth(), source.getHeight(), matrix, true);
+            if (target != source) {
+                source.recycle();
+            }
+        }
+        try (FileOutputStream fos = new FileOutputStream(file)) {
+            if (!target.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos)) {
+                throw new IOException("failed to encode still image");
+            }
+        } finally {
+            target.recycle();
         }
     }
 
@@ -502,6 +578,9 @@ public class MainActivity extends AppCompatActivity {
 
             setCustomImageCaptureConfig();
             setCustomVideoCaptureConfig();
+            // 打开相机时会带上这份配置，预览和拍照一起生效
+            mCameraHelper.setPreviewConfig(
+                    mCameraHelper.getPreviewConfig().setRotation(mPreviewRotation));
         }
     }
 
@@ -575,6 +654,77 @@ public class MainActivity extends AppCompatActivity {
                 });
     }
 
+    /**
+     * 调试用：依次切换到相机支持的每个分辨率/帧率档位，每档停留 8 秒。
+     * 实际帧率由原生预览线程打印的 UVC_FPS 日志统计，这里只负责切档与打点。
+     * 已完成的档位数量写入进度文件，设备重启后再次启动时从下一个档位继续。
+     */
+    private void startProfileSweep() {
+        final List<Size> sizes = mCameraHelper.getSupportedSizeList();
+        if (sizes == null || sizes.isEmpty()) {
+            Log.w(TAG, "PROFILE_SWEEP no supported size");
+            return;
+        }
+        final java.util.ArrayList<Size> tiers = new java.util.ArrayList<>();
+        for (Size size : sizes) {
+            final List<Integer> fpsList = (size.fpsList == null || size.fpsList.isEmpty())
+                    ? Collections.singletonList(size.fps) : size.fpsList;
+            for (int fps : fpsList) {
+                tiers.add(new Size(size.type, size.width, size.height, fps, size.fpsList));
+            }
+        }
+        new Thread(() -> {
+            try {
+                // 等待首帧预览稳定
+                Thread.sleep(3000);
+                final int total = tiers.size();
+                int index = Math.min(readSweepProgress(), total);
+                Log.i(TAG, "PROFILE_SWEEP resume=" + index + " total=" + total);
+                for (; index < total; index++) {
+                    final Size tier = tiers.get(index);
+                    Log.i(TAG, "PROFILE_BEGIN index=" + (index + 1)
+                            + " size=" + tier.width + "x" + tier.height
+                            + " fps=" + tier.fps + " type=" + tier.type);
+                    mCameraHelper.stopPreview();
+                    Thread.sleep(2000);
+                    mCameraHelper.setPreviewSize(tier);
+                    Thread.sleep(2000);
+                    mCameraHelper.startPreview();
+                    Thread.sleep(8000);
+                    writeSweepProgress(index + 1);
+                    Log.i(TAG, "PROFILE_END index=" + (index + 1));
+                }
+                Log.i(TAG, "PROFILE_SWEEP_DONE");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                Log.w(TAG, "PROFILE_SWEEP interrupted", e);
+            }
+        }, "profile-sweep").start();
+    }
+
+    private int readSweepProgress() {
+        try (java.io.FileInputStream in =
+                     new java.io.FileInputStream(new File(getFilesDir(), SWEEP_PROGRESS_FILE))) {
+            final byte[] buf = new byte[16];
+            final int len = in.read(buf);
+            if (len <= 0) {
+                return 0;
+            }
+            return Integer.parseInt(new String(buf, 0, len).trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void writeSweepProgress(int completed) {
+        try (FileOutputStream out =
+                     new FileOutputStream(new File(getFilesDir(), SWEEP_PROGRESS_FILE))) {
+            out.write(String.valueOf(completed).getBytes());
+        } catch (IOException e) {
+            Log.w(TAG, "writeSweepProgress", e);
+        }
+    }
+
     private class MyCameraHelperCallback implements ICameraHelper.StateCallback {
         @Override
         public void onAttach(UsbDevice device) {
@@ -618,6 +768,10 @@ public class MainActivity extends AppCompatActivity {
 
             mIsCameraConnected = true;
             updateUIControls();
+
+            if (new File(getFilesDir(), SWEEP_FLAG_FILE).exists()) {
+                startProfileSweep();
+            }
         }
 
         @Override

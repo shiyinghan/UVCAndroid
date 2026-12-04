@@ -75,6 +75,13 @@ private:
     int frameFormatType;
     size_t frameBytes;
 
+    // debug: frame rate statistics, counts the frames delivered by the camera
+    // and the frames actually drawn to the preview surface
+    long statRecvFrames;
+    long statRecvStartMs;
+    long statDrawnFrames;
+    long statDrawnStartMs;
+
     pthread_t preview_thread;
     pthread_mutex_t preview_mutex;
     pthread_cond_t preview_sync;
