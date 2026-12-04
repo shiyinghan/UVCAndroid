@@ -77,3 +77,4 @@ lint/tmp/
 # lint/reports/
 
 .history/
+.trae/
