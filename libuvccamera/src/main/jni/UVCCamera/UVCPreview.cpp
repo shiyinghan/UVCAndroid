@@ -25,6 +25,11 @@
 #include <stdlib.h>
 #include <linux/time.h>
 #include <unistd.h>
+#include <sched.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include <sys/resource.h>
 
 #ifndef LOG_NDEBUG
 #define  LOCAL_DEBUG 1
@@ -39,6 +44,58 @@
 // RGB_565:2
 #define PREVIEW_PIXEL_BYTES 4
 #define FRAME_POOL_SZ MAX_FRAME + 2
+
+/**
+ * best effort hints for the streaming threads: a higher priority and, on
+ * big.LITTLE SoCs, only the CPU cluster with the highest max frequency.
+ * both calls are allowed to fail, streaming keeps working either way.
+ */
+static void boostStreamingThread() {
+    if (setpriority(PRIO_PROCESS, 0, -8) < 0) {
+        LOGV("setpriority failed: %s", strerror(errno));
+    }
+
+    const int ncpu = (int) sysconf(_SC_NPROCESSORS_ONLN);
+    if (ncpu < 2 || ncpu > 64) {
+        return;
+    }
+    long max_freq[64];
+    long top_freq = 0;
+    for (int i = 0; i < ncpu; i++) {
+        char path[128];
+        snprintf(path, sizeof(path),
+                 "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+        FILE *f = fopen(path, "r");
+        if (!f) {
+            // no cpufreq information, do not pin
+            return;
+        }
+        if (fscanf(f, "%ld", &max_freq[i]) != 1) {
+            fclose(f);
+            return;
+        }
+        fclose(f);
+        if (max_freq[i] > top_freq) {
+            top_freq = max_freq[i];
+        }
+    }
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    int fast = 0;
+    for (int i = 0; i < ncpu; i++) {
+        if (max_freq[i] * 10 >= top_freq * 9) {
+            CPU_SET(i, &set);
+            fast++;
+        }
+    }
+    if (fast == 0 || fast == ncpu) {
+        // homogeneous or unknown topology, nothing to gain from pinning
+        return;
+    }
+    if (sched_setaffinity(0, sizeof(set), &set) < 0) {
+        LOGV("sched_setaffinity failed: %s", strerror(errno));
+    }
+}
 
 UVCPreview::UVCPreview(uvc_device_handle_t *devh)
         : mPreviewWindow(NULL),
@@ -59,13 +116,11 @@ UVCPreview::UVCPreview(uvc_device_handle_t *devh)
           captureQueu(NULL),
           mFrameCallbackObj(NULL),
           mFrameCallbackFunc(NULL),
+          mFrameCallbackFuncI420(NULL),
           callbackPixelBytes(2),
           preview_thread(0),
           capture_thread(0),
-          mStillImageCallbackObj(NULL),
-          mStillImageFormat(UVC_FRAME_FORMAT_UNKNOWN),
-          mStillImageWidth(0),
-          mStillImageHeight(0) {
+          mStillImageCallbackObj(NULL) {
 
     ENTER();
     istillimagecallback_fields.onStillImage = NULL;
@@ -355,45 +410,54 @@ int UVCPreview::setStillImageCallback(JNIEnv *env, jobject still_image_callback_
 
 void UVCPreview::callbackPixelFormatChanged() {
     mFrameCallbackFunc = NULL;
+    mFrameCallbackFuncI420 = NULL;
     const size_t sz = requestWidth * requestHeight;
     switch (mPixelFormat) {
         case PIXEL_FORMAT_RAW:
             LOGI("PIXEL_FORMAT_RAW:");
             callbackPixelBytes = sz * 2;
             mFrameCallbackFunc = uvc_rgbx_to_yuyv;
+            mFrameCallbackFuncI420 = uvc_i420_to_yuyv;
             break;
         case PIXEL_FORMAT_YUV:
             LOGI("PIXEL_FORMAT_YUV:");
             callbackPixelBytes = sz * 2;
             mFrameCallbackFunc = uvc_rgbx_to_yuyv;
+            mFrameCallbackFuncI420 = uvc_i420_to_yuyv;
             break;
         case PIXEL_FORMAT_NV12:
             LOGI("PIXEL_FORMAT_NV12:");
             mFrameCallbackFunc = uvc_rgbx_to_nv12;
+            mFrameCallbackFuncI420 = uvc_i420_to_nv12;
             callbackPixelBytes = (sz * 3) / 2;
             break;
         case PIXEL_FORMAT_NV21:
             LOGI("PIXEL_FORMAT_NV21:");
             mFrameCallbackFunc = uvc_rgbx_to_nv21;
+            mFrameCallbackFuncI420 = uvc_i420_to_nv21;
             callbackPixelBytes = (sz * 3) / 2;
             break;
         case PIXEL_FORMAT_RGB:
             LOGI("PIXEL_FORMAT_RGB:");
             mFrameCallbackFunc = uvc_rgbx_to_rgb;
+            mFrameCallbackFuncI420 = uvc_i420_to_rgb;
             callbackPixelBytes = sz * 3;
             break;
         case PIXEL_FORMAT_RGB565:
             LOGI("PIXEL_FORMAT_RGB565:");
             mFrameCallbackFunc = uvc_rgbx_to_rgb565;
+            mFrameCallbackFuncI420 = uvc_i420_to_rgb565;
             callbackPixelBytes = sz * 2;
             break;
         case PIXEL_FORMAT_RGBX:
             LOGI("PIXEL_FORMAT_RGBX:");
+            mFrameCallbackFuncI420 = uvc_i420_to_rgbx;
             callbackPixelBytes = sz * 4;
             break;
         case PIXEL_FORMAT_BGR:
             LOGI("PIXEL_FORMAT_BGR:");
             mFrameCallbackFunc = uvc_rgbx_to_bgr;
+            mFrameCallbackFuncI420 = uvc_i420_to_bgr;
             callbackPixelBytes = sz * 3;
             break;
     }
@@ -501,23 +565,54 @@ int UVCPreview::stopPreview() {
 //**********************************************************************
 //
 //**********************************************************************
+// expected payload size in bytes of an uncompressed frame, returns 0 for the
+// variable length formats (e.g. MJPEG) or unknown formats so that the size check is skipped
+static size_t get_expected_frame_bytes(const uvc_frame_t *frame) {
+    const size_t pixels = (size_t) frame->width * (size_t) frame->height;
+    // RGBX/RGB565 是 uvc_compat.h 中基于整型的伪枚举值，转成 int 再 switch，
+    // 避免 clang -Wswitch 报 case 值不在 enum uvc_frame_format 中
+    switch ((int) frame->frame_format) {
+        case UVC_FRAME_FORMAT_YUYV:
+        case UVC_FRAME_FORMAT_UYVY:
+        case UVC_FRAME_FORMAT_RGB565:
+        case UVC_FRAME_FORMAT_GRAY16:
+            return pixels * 2;
+        case UVC_FRAME_FORMAT_RGB:
+        case UVC_FRAME_FORMAT_BGR:
+            return pixels * 3;
+        case UVC_FRAME_FORMAT_RGBX:
+            return pixels * 4;
+        case UVC_FRAME_FORMAT_GRAY8:
+            return pixels;
+        case UVC_FRAME_FORMAT_NV12:
+        case UVC_FRAME_FORMAT_NV21:
+        case UVC_FRAME_FORMAT_I420:
+            return pixels * 3 / 2;
+        case UVC_FRAME_FORMAT_P010:
+            return pixels * 3;
+        default:
+            return 0;
+    }
+}
+
 void UVCPreview::uvc_preview_frame_callback(uvc_frame_t *frame, void *vptr_args) {
     UVCPreview *preview = reinterpret_cast<UVCPreview *>(vptr_args);
     if UNLIKELY(!preview->isRunning() || !frame || !frame->frame_format || !frame->data ||
                 !frame->data_bytes)
         return;
-//    if (UNLIKELY(
-//            ((frame->frame_format != UVC_FRAME_FORMAT_MJPEG)
-//             && (frame->data_bytes < preview->frameBytes))
-//            || (frame->width != preview->frameWidth) || (frame->height != preview->frameHeight))) {
-//
-//#if LOCAL_DEBUG
-//        LOGD("broken frame!:format=%d,actual_bytes=%d/%d(%d,%d/%d,%d)",
-//             frame->frame_format, frame->data_bytes, preview->frameBytes,
-//             frame->width, frame->height, preview->frameWidth, preview->frameHeight);
-//#endif
-//        return;
-//    }
+    {
+        // drop the broken/incomplete frame
+        const size_t expected_bytes = get_expected_frame_bytes(frame);
+        if (UNLIKELY((frame->width != preview->frameWidth) || (frame->height != preview->frameHeight)
+                     || (expected_bytes && (frame->data_bytes < expected_bytes)))) {
+#if LOCAL_DEBUG
+            LOGD("broken frame!:format=%d,actual_bytes=%u/%u(%d,%d/%d,%d)",
+                 frame->frame_format, (unsigned) frame->data_bytes, (unsigned) expected_bytes,
+                 frame->width, frame->height, preview->frameWidth, preview->frameHeight);
+#endif
+            return;
+        }
+    }
     if (LIKELY(preview->isRunning())) {
         uvc_frame_t *copy = preview->get_frame(frame->data_bytes);
         if (UNLIKELY(!copy)) {
@@ -539,10 +634,6 @@ void UVCPreview::addPreviewFrame(uvc_frame_t *frame) {
 
     pthread_mutex_lock(&preview_mutex);
     if (isRunning()) {
-        if (frame->is_still && (previewFrames.size() >= MAX_FRAME)) {
-            /* a still image must not be dropped, discard the oldest video frame */
-            recycle_frame(previewFrames.remove(0));
-        }
         if (previewFrames.size() < MAX_FRAME) {
             previewFrames.put(frame);
             frame = NULL;
@@ -580,79 +671,11 @@ void UVCPreview::clearPreviewFrame() {
     pthread_mutex_unlock(&preview_mutex);
 }
 
-/**
- * call IStillImageCallback#onStillImage if needs
- * called on preview thread when a still image frame is received,
- * attach to JavaVM only for this one frame callback
- */
-void UVCPreview::callStillImageCallback(uvc_frame_t *frame) {
-
-//    ENTER();
-    if (UNLIKELY(!frame)) {
-        return;
-    }
-
-    JavaVM *vm = getVM();
-    if (UNLIKELY(!vm)) {
-        return;
-    }
-
-    JNIEnv *env = getEnv();
-    bool attached = false;
-    if (!env) {
-        if (vm->AttachCurrentThread(&env, NULL) != JNI_OK) {
-            return;
-        }
-        attached = true;
-    }
-
-    jobject callback_obj = NULL;
-    jmethodID on_still_image = NULL;
-    jint still_format = UVC_FRAME_FORMAT_UNKNOWN;
-    jint still_width = 0;
-    jint still_height = 0;
-    pthread_mutex_lock(&capture_mutex);
-    {
-        if (mStillImageCallbackObj && istillimagecallback_fields.onStillImage) {
-            /* the callback may be replaced while we are on this thread, so keep a
-             * local reference instead of holding the lock during the callback */
-            callback_obj = env->NewLocalRef(mStillImageCallbackObj);
-            on_still_image = istillimagecallback_fields.onStillImage;
-            still_format = mStillImageFormat;
-            still_width = mStillImageWidth;
-            still_height = mStillImageHeight;
-        }
-    }
-    pthread_mutex_unlock(&capture_mutex);
-
-    if (LIKELY(callback_obj && on_still_image)) {
-        /* the still image may have a different size than the video frame */
-        if (!still_width || !still_height) {
-            still_width = frame->width;
-            still_height = frame->height;
-        }
-        jbyteArray array = env->NewByteArray(frame->data_bytes);
-        if (LIKELY(array)) {
-            env->SetByteArrayRegion(array, 0, frame->data_bytes,
-                                    (const jbyte *) frame->data);
-            env->CallVoidMethod(callback_obj, on_still_image,
-                                array, still_width, still_height, still_format);
-            env->ExceptionClear();
-            env->DeleteLocalRef(array);
-        }
-        env->DeleteLocalRef(callback_obj);
-    }
-
-    if (attached) {
-        vm->DetachCurrentThread();
-    }
-//    EXIT();
-}
-
 void *UVCPreview::preview_thread_func(void *vptr_args) {
     int result;
 
     ENTER();
+    boostStreamingThread();
     UVCPreview *preview = reinterpret_cast<UVCPreview *>(vptr_args);
     if (LIKELY(preview)) {
         /* the still images are delivered on this thread, so attach it once for the
@@ -697,6 +720,14 @@ int UVCPreview::prepare_preview(uvc_stream_ctrl_t *ctrl) {
             frameWidth = frame_desc->wWidth;
             frameHeight = frame_desc->wHeight;
             frameFormatType = frame_desc->bDescriptorSubtype;
+            // output the actual negotiated parameters
+            LOGI("negotiated: bcdUVC=0x%04x, frame_format=%d, size=%dx%d, interval=%u, bFormatIndex=%u, bFrameIndex=%u, maxFrame=%u, maxPayload=%u",
+                 uvc_get_spec_version(mDeviceHandle),
+                 (int) uvc_frame_format_for_guid(frame_desc->parent->guidFormat),
+                 frameWidth, frameHeight,
+                 (unsigned) ctrl->dwFrameInterval,
+                 (unsigned) ctrl->bFormatIndex, (unsigned) ctrl->bFrameIndex,
+                 (unsigned) ctrl->dwMaxVideoFrameSize, (unsigned) ctrl->dwMaxPayloadTransferSize);
             LOGI("frameSize=(%d,%d)@%s", frameWidth, frameHeight,
                  (requestFormatType == UVC_VS_FRAME_MJPEG ? "MJPEG" : "YUYV"));
             pthread_mutex_lock(&preview_mutex);
@@ -741,27 +772,39 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
             for (; LIKELY(isRunning());) {
                 frame_mjpeg = waitPreviewFrame();
                 if (LIKELY(frame_mjpeg)) {
-                    if (frame_mjpeg->is_still) {
-                        /* a still image frame is not a video frame of this stream,
-                         * pass it to the callback and keep it out of the preview path */
-                        callStillImageCallback(frame_mjpeg);
-                        recycle_frame(frame_mjpeg);
-                        continue;
-                    }
 //                    frame = get_frame(frame_mjpeg->width * frame_mjpeg->height * 2);
-                    frame = get_frame(
-                            frame_mjpeg->width * frame_mjpeg->height * PREVIEW_PIXEL_BYTES);
 //                    c_start = clock();
-                    result = uvc_mjpeg2rgbx_tj(frame_mjpeg, frame);   // MJPEG => yuyv
-//                    c_end = clock();
-//                    LOGI("uvc_mjpeg2yuyv time: %f", (double) (c_end - c_start) / CLOCKS_PER_SEC);
-                    if (LIKELY(!result)) {
-                        draw_preview_one(frame, &mPreviewWindow);
-                        if (!addCaptureFrame(frame)) {
+                    // decode straight to I420, only the preview surface needs RGBX and the
+                    // capture callbacks convert from I420 without an extra RGBX hop
+                    const size_t frame_pixels = frame_mjpeg->width * frame_mjpeg->height;
+                    uvc_frame_t *frame_i420 = get_frame((frame_pixels * 3) / 2);
+                    result = uvc_mjpeg2i420_tj(frame_mjpeg, frame_i420);
+                    if (UNLIKELY(result == UVC_ERROR_NOT_SUPPORTED)) {
+                        // e.g. 4:2:2 MJPEG, the plane layout does not fit, use the RGBX path
+                        recycle_frame(frame_i420);
+                        frame = get_frame(frame_pixels * PREVIEW_PIXEL_BYTES);
+                        result = uvc_mjpeg2rgbx_tj(frame_mjpeg, frame);
+                        if (LIKELY(!result)) {
+                            draw_preview_one(frame, &mPreviewWindow);
+                            if (!addCaptureFrame(frame)) {
+                                recycle_frame(frame);
+                            }
+                        } else {
                             recycle_frame(frame);
                         }
-                    } else {
+                    } else if (LIKELY(!result)) {
+//                    c_end = clock();
+//                    LOGI("uvc_mjpeg2i420 time: %f", (double) (c_end - c_start) / CLOCKS_PER_SEC);
+                        frame = get_frame(frame_pixels * PREVIEW_PIXEL_BYTES);
+                        if (LIKELY(!uvc_i420_to_rgbx(frame_i420, frame))) {
+                            draw_preview_one(frame, &mPreviewWindow);
+                        }
                         recycle_frame(frame);
+                        if (!addCaptureFrame(frame_i420)) {
+                            recycle_frame(frame_i420);
+                        }
+                    } else {
+                        recycle_frame(frame_i420);
                     }
                     recycle_frame(frame_mjpeg);
                 }
@@ -771,16 +814,12 @@ void UVCPreview::do_preview(uvc_stream_ctrl_t *ctrl) {
             for (; LIKELY(isRunning());) {
                 frame_yuv = waitPreviewFrame();
                 if (LIKELY(frame_yuv)) {
-                    if (frame_yuv->is_still) {
-                        callStillImageCallback(frame_yuv);
-                        recycle_frame(frame_yuv);
-                        continue;
-                    }
                     frame = get_frame(frame_yuv->width * frame_yuv->height * PREVIEW_PIXEL_BYTES);
 //                    c_start = clock();
-                    result = uvc_yuyv2rgbx(frame_yuv, frame);   // YUYV => RGBX
+                    // dispatch on frame->frame_format (YUYV/UYVY/NV12/NV21/I420/P010 ...) => RGBX
+                    result = uvc_frame2rgbx(frame_yuv, frame);
 //                    c_end = clock();
-//                    LOGI("uvc_yuyv2rgbx time: %f", (double) (c_end - c_start) / CLOCKS_PER_SEC);
+//                    LOGI("uvc_frame2rgbx time: %f", (double) (c_end - c_start) / CLOCKS_PER_SEC);
 
                     if (LIKELY(!result)) {
                         draw_preview_one(frame, &mPreviewWindow);
@@ -951,6 +990,7 @@ void *UVCPreview::capture_thread_func(void *vptr_args) {
     int result;
 
     ENTER();
+    boostStreamingThread();
     UVCPreview *preview = reinterpret_cast<UVCPreview *>(vptr_args);
     if (LIKELY(preview)) {
         JavaVM *vm = getVM();
@@ -1004,15 +1044,30 @@ void UVCPreview::do_capture_surface(JNIEnv *env) {
     ENTER();
 
     uvc_frame_t *frame = NULL;
-    char *local_picture_path;
 
     for (; isRunning() && isCapturing();) {
         frame = waitCaptureFrame();
         if (LIKELY(frame)) {
-            // frame data is always YUYV format.
             if LIKELY(isCapturing()) {
                 if (LIKELY(mCaptureWindow)) {
-                    copyToSurface(frame, &mCaptureWindow);
+                    // the capture surface expects RGBA, MJPEG frames arrive as I420
+                    uvc_frame_t *surface_frame = frame;
+                    if (frame->frame_format == UVC_FRAME_FORMAT_I420) {
+                        surface_frame = get_frame(
+                                frame->width * frame->height * PREVIEW_PIXEL_BYTES);
+                        if (UNLIKELY(!surface_frame || uvc_i420_to_rgbx(frame, surface_frame))) {
+                            if (surface_frame) {
+                                recycle_frame(surface_frame);
+                            }
+                            surface_frame = NULL;
+                        }
+                    }
+                    if (LIKELY(surface_frame)) {
+                        copyToSurface(surface_frame, &mCaptureWindow);
+                        if (surface_frame != frame) {
+                            recycle_frame(surface_frame);
+                        }
+                    }
                 }
             }
             do_capture_callback(env, frame);
@@ -1036,10 +1091,13 @@ void UVCPreview::do_capture_callback(JNIEnv *env, uvc_frame_t *frame) {
     if (LIKELY(frame)) {
         uvc_frame_t *callback_frame = frame;
         if (mFrameCallbackObj && iframecallback_fields.onFrame) {
-            if (mFrameCallbackFunc) {
+            // MJPEG frames are decoded to I420, the YUV cameras still deliver RGBX
+            const convFunc_t conv = (frame->frame_format == UVC_FRAME_FORMAT_I420)
+                                    ? mFrameCallbackFuncI420 : mFrameCallbackFunc;
+            if (conv) {
                 callback_frame = get_frame(callbackPixelBytes);
                 if (LIKELY(callback_frame)) {
-                    int b = mFrameCallbackFunc(frame, callback_frame);
+                    int b = conv(frame, callback_frame);
                     recycle_frame(frame);
                     if (UNLIKELY(b)) {
                         LOGW("failed to convert for callback frame");
@@ -1065,56 +1123,9 @@ void UVCPreview::do_capture_callback(JNIEnv *env, uvc_frame_t *frame) {
 int UVCPreview::triggerStillImage() {
     ENTER();
 
-    LOGI("triggerStillImage");
-    int result = EXIT_FAILURE;
-    if (UNLIKELY(!isRunning())) {
-        LOGW("preview is not running, could not trigger still image");
-        RETURN(result, int);
-    }
-    LOGI("now frame is %dx%d %s", frameWidth, frameHeight,
-         (frameFormatType == UVC_VS_FRAME_MJPEG ? "MJPEG" : "YUYV"));
-
-    uvc_stream_ctrl_t ctrl;
-    memset(&ctrl, 0, sizeof(ctrl));
-    result = uvc_get_stream_ctrl_format_size(mDeviceHandle, &ctrl, UVC_FRAME_FORMAT_UNCOMPRESSED,
-                                             frameWidth, frameHeight, 0);
-    if (UNLIKELY(result)) {
-        LOGW("uvc_get_stream_ctrl_format_size.failed err=%d", result);
-        RETURN(result, int);
-    }
-    LOGI("uvc_get_stream_ctrl_format_size bInterfaceNumber=%d bFrameIndex=%d bFormatIndex=%d",
-         (int) ctrl.bInterfaceNumber, (int) ctrl.bFrameIndex, (int) ctrl.bFormatIndex);
-
-    uvc_still_ctrl_t still_ctrl;
-    memset(&still_ctrl, 0, sizeof(still_ctrl));
-    enum uvc_frame_format still_format = UVC_FRAME_FORMAT_UNKNOWN;
-    int still_width = frameWidth;
-    int still_height = frameHeight;
-    result = uvc_get_still_ctrl_format_size_uncompressed(mDeviceHandle, &ctrl, &still_ctrl,
-                                                         frameWidth, frameHeight,
-                                                         &still_format, &still_width, &still_height);
-    if (UNLIKELY(result)) {
-        LOGW("uvc_get_still_ctrl_format_size_uncompressed.failed err=%d", result);
-        RETURN(result, int);
-    }
-    LOGI("still ctrl: if=%d format=%d frame=%d %dx%d dwMaxVideoFrameSize=%d dwMaxPayloadTransferSize=%d stillFormat=%d",
-         (int) still_ctrl.bInterfaceNumber, (int) still_ctrl.bFormatIndex,
-         (int) still_ctrl.bFrameIndex, still_width, still_height,
-         (int) still_ctrl.dwMaxVideoFrameSize,
-         (int) still_ctrl.dwMaxPayloadTransferSize, (int) still_format);
-
-    pthread_mutex_lock(&capture_mutex);
-    mStillImageFormat = still_format;
-    mStillImageWidth = still_width;
-    mStillImageHeight = still_height;
-    pthread_mutex_unlock(&capture_mutex);
-
-    result = uvc_trigger_still(mDeviceHandle, &still_ctrl);
-    if (UNLIKELY(result)) {
-        LOGW("uvc_trigger_still.failed err=%d", result);
-        RETURN(result, int);
-    }
-
-    LOGI("triggerStillImage end");
-    RETURN(result, int);
+    /* libuvc 0.0.9 does not track the in stream still image payload
+     * (UVC_STREAM_STI), so a triggered still image can not be told apart from
+     * the video frames and would be truncated to the video frame size. */
+    LOGW("triggerStillImage: still image capture is not supported by libuvc 0.0.9");
+    RETURN(UVC_ERROR_NOT_SUPPORTED, int);
 }

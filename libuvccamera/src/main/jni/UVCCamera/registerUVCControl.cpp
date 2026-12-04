@@ -1,6 +1,7 @@
 
 #include <jni.h>
 #include <android/native_window_jni.h>
+#include <stdio.h>
 
 #include "libUVCCamera.h"
 #include "UVCCamera.h"
@@ -1641,6 +1642,78 @@ static jint registerNativeMethods(JNIEnv *env, const char *class_name, JNINative
     return result;
 }
 
+//======================================================================
+// Extension Unit (XU) generic access
+static jstring nativeGetExtensionUnits(JNIEnv *env, jobject thiz, ID_TYPE id_camera) {
+    UVCControl *control = reinterpret_cast<UVCControl *>(id_camera);
+    if (UNLIKELY(!control))
+        return NULL;
+    const uvc_extension_unit_t *unit = control->getExtensionUnits();
+    // use a fixed size buffer to avoid depending on the C++ standard library at link time
+    char json[2048];
+    size_t len = 0;
+    json[len++] = '[';
+    bool first = true;
+    for (; unit && len + 2 < sizeof(json); unit = unit->next) {
+        char guid[33];
+        for (int i = 0; i < 16; i++) {
+            snprintf(guid + i * 2, 3, "%02x", unit->guidExtensionCode[i]);
+        }
+        int n = snprintf(json + len, sizeof(json) - len,
+                         "%s{\"unitId\":%u,\"guid\":\"%s\",\"bmControls\":\"%016llx\"}",
+                         first ? "" : ",", (unsigned) unit->bUnitID, guid,
+                         (unsigned long long) unit->bmControls);
+        if (n <= 0 || (size_t) n >= sizeof(json) - len)
+            break;
+        len += (size_t) n;
+        first = false;
+    }
+    if (len > sizeof(json) - 2)
+        len = sizeof(json) - 2;
+    json[len++] = ']';
+    json[len] = '\0';
+    return env->NewStringUTF(json);
+}
+
+static jint nativeGetXUControlLength(JNIEnv *env, jobject thiz, ID_TYPE id_camera,
+                                     jint unit, jint selector) {
+    UVCControl *control = reinterpret_cast<UVCControl *>(id_camera);
+    if (UNLIKELY(!control))
+        return -1;
+    return control->getXUControlLength((uint8_t) unit, (uint8_t) selector);
+}
+
+static jint nativeGetXUControl(JNIEnv *env, jobject thiz, ID_TYPE id_camera,
+                               jint unit, jint selector, jbyteArray data, jint length) {
+    if (UNLIKELY(!data || length <= 0 || env->GetArrayLength(data) < length))
+        return -1;
+    UVCControl *control = reinterpret_cast<UVCControl *>(id_camera);
+    if (UNLIKELY(!control))
+        return -1;
+    uint8_t *buf = new uint8_t[length];
+    int result = control->getXUControl((uint8_t) unit, (uint8_t) selector, buf, length);
+    if (result > 0) {
+        env->SetByteArrayRegion(data, 0, result <= length ? result : length,
+                                reinterpret_cast<jbyte *>(buf));
+    }
+    delete[] buf;
+    return result;
+}
+
+static jint nativeSetXUControl(JNIEnv *env, jobject thiz, ID_TYPE id_camera,
+                               jint unit, jint selector, jbyteArray data, jint length) {
+    if (UNLIKELY(!data || length <= 0 || env->GetArrayLength(data) < length))
+        return -1;
+    UVCControl *control = reinterpret_cast<UVCControl *>(id_camera);
+    if (UNLIKELY(!control))
+        return -1;
+    uint8_t *buf = new uint8_t[length];
+    env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte *>(buf));
+    int result = control->setXUControl((uint8_t) unit, (uint8_t) selector, buf, length);
+    delete[] buf;
+    return result;
+}
+
 static JNINativeMethod methods[] = {
         {"nativeGetCameraTerminalControls",         "(J)J",  (void *) nativeGetCameraTerminalControls},
         {"nativeGetProcessingUnitControls",         "(J)J",  (void *) nativeGetProcessingUnitControls},
@@ -1801,6 +1874,11 @@ static JNINativeMethod methods[] = {
         {"nativeObtainContrastAutoLimit",           "(J)[I", (void *) nativeObtainContrastAutoLimit},
         {"nativeSetContrastAuto",                   "(JZ)I", (void *) nativeSetContrastAuto},
         {"nativeGetContrastAuto",                   "(J)I",  (void *) nativeGetContrastAuto},
+
+        {"nativeGetExtensionUnits",                 "(J)Ljava/lang/String;", (void *) nativeGetExtensionUnits},
+        {"nativeGetXUControlLength",                "(JII)I",  (void *) nativeGetXUControlLength},
+        {"nativeGetXUControl",                      "(JII[BI)I", (void *) nativeGetXUControl},
+        {"nativeSetXUControl",                      "(JII[BI)I", (void *) nativeSetXUControl},
 };
 
 int register_uvccontrol(JNIEnv *env) {

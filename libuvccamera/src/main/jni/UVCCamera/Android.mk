@@ -47,8 +47,8 @@ LOCAL_LDLIBS := -L$(SYSROOT)/usr/lib -ldl
 LOCAL_LDLIBS += -llog
 LOCAL_LDLIBS += -landroid
 
-LOCAL_SHARED_LIBRARIES += usb1.0 uvc
-LOCAL_SHARED_LIBRARIES += jpeg-turbo212
+LOCAL_SHARED_LIBRARIES += usb uvc
+LOCAL_SHARED_LIBRARIES += jpeg-turbo
 LOCAL_SHARED_LIBRARIES += yuv
 
 LOCAL_ARM_MODE := arm
@@ -57,6 +57,7 @@ LOCAL_SRC_FILES := \
 		_onload.cpp \
 		utilbase.cpp \
 		ConvertHelper.cpp \
+		uvc_compat.cpp \
 		UVCCamera.cpp \
 		UVCControl.cpp \
 		UVCPreview.cpp \

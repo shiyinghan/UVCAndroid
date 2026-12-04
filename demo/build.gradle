@@ -4,12 +4,12 @@ plugins {
 
 android {
     namespace 'com.herohan.uvcdemo'
-    compileSdkVersion 34
+    compileSdk = 34
 
     defaultConfig {
         applicationId "com.herohan.uvcdemo"
-        minSdkVersion 21
-        targetSdkVersion 34
+        minSdk = 21
+        targetSdk = 34
         versionCode 2
         versionName "1.0.1"
 
@@ -26,6 +26,9 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
+
+    // 纯 Java 项目，关闭 AGP 9 默认启用的内置 Kotlin 支持
+    enableKotlin = false
 }
 
 dependencies {

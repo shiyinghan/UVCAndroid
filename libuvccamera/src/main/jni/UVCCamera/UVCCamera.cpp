@@ -94,7 +94,7 @@ int UVCCamera::connect(int fd, int quirks) {
     }
     if (!mDeviceHandle && fd) {
         if (UNLIKELY(!mContext)) {
-            result = uvc_init2(&mContext, NULL);
+            result = uvc_init(&mContext, NULL);
             if (UNLIKELY(result < 0)) {
                 LOGD("failed to init libuvc");
                 RETURN(result, int);
@@ -114,8 +114,6 @@ int UVCCamera::connect(int fd, int quirks) {
             mButtonCallback = new UVCButtonCallback(mDeviceHandle);
             mPreview = new UVCPreview(mDeviceHandle);
             mControl = new UVCControl(mDeviceHandle);
-
-            mDeviceHandle->quirks = quirks;
         } else {
             LOGE("could not find camera:err=%d", result);
             close(fd);

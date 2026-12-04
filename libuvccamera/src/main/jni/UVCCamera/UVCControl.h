@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <android/native_window.h>
 #include "libUVCCamera.h"
+#include "uvc_compat.h"
 
 #define    CT_SCANNING_MODE_CONTROL        0x000001    // D0:  Scanning Mode
 #define    CT_AE_MODE_CONTROL                0x000002    // D1:  Auto-Exposure Mode
@@ -198,6 +199,14 @@ public:
     int getCameraTerminalControls(uint64_t *supports);
 
     int getProcessingUnitControls(uint64_t *supports);
+
+    const uvc_extension_unit_t *getExtensionUnits();
+
+    int getXUControlLength(uint8_t unit, uint8_t selector);
+
+    int getXUControl(uint8_t unit, uint8_t selector, uint8_t *data, int length);
+
+    int setXUControl(uint8_t unit, uint8_t selector, uint8_t *data, int length);
 
     int obtainScanningModeLimit(int &min, int &max, int &def);
 

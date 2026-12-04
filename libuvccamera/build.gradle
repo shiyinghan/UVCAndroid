@@ -23,21 +23,29 @@
 
 plugins {
     id 'com.android.library'
-    id "com.vanniktech.maven.publish" version "0.34.0"
+    id "com.vanniktech.maven.publish" version "0.37.0"
 }
 
 android {
     namespace 'com.serenegiant.uvccamera'
-    compileSdkVersion versionCompiler
+    compileSdk = versionCompiler
+
+    // Keep the NDK version used by CI (.github/workflows/android-ci.yml) and
+    // local builds in sync; this is the version the merged native libraries
+    // were verified with.
+    ndkVersion "27.0.12077973"
 
     compileOptions {
         sourceCompatibility javaSourceCompatibility
         targetCompatibility javaTargetCompatibility
     }
 
+    // 纯 Java 项目，关闭 AGP 9 默认启用的内置 Kotlin 支持
+    enableKotlin = false
+
     defaultConfig {
-        minSdkVersion versionMin
-        targetSdkVersion versionTarget
+        minSdk = versionMin
+        targetSdk = versionTarget
 
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
@@ -47,7 +55,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             consumerProguardFiles 'consumer-rules.pro'
         }
     }

@@ -78,19 +78,40 @@ class CameraRendererHolder extends RendererHolder implements ICameraRendererHold
             mCaptureEglBase = EGLBase.createFrom(getContext(), 3,
                     false, 0, false);
             mCaptureSurface = mCaptureEglBase.createOffscreen(
-                    mVideoWidth, mVideoHeight);
+                    captureWidth(), captureHeight());
+            // Compile the shader program while the offscreen context is current,
+            // otherwise drawing with a program built on another context raises GL_INVALID_OPERATION.
             mCaptureDrawer = new GLDrawer2D(true);
+        }
+
+        /**
+         * The preview rotates the frame by 90/270 degrees, so the capture buffer
+         * width/height have to be swapped to keep the natural aspect ratio.
+         */
+        private boolean rotatesFrame() {
+            // cos(90) == cos(270) == 0
+            return Math.abs(mRotationMatrix[0]) < 0.5f;
+        }
+
+        private int captureWidth() {
+            return rotatesFrame() ? mVideoHeight : mVideoWidth;
+        }
+
+        private int captureHeight() {
+            return rotatesFrame() ? mVideoWidth : mVideoHeight;
         }
 
         public ImageRawData captureImageRawData() {
             if (DEBUG) Log.v(TAG, "#captureImageData:start");
             ImageRawData data = null;
+            int width = captureWidth();
+            int height = captureHeight();
             if ((mBuf == null)
-                    || (mWidth != mVideoWidth)
-                    || (mHeight != mVideoHeight)) {
+                    || (mWidth != width)
+                    || (mHeight != height)) {
 
-                mWidth = mVideoWidth;
-                mHeight = mVideoHeight;
+                mWidth = width;
+                mHeight = height;
                 mBuf = ByteBuffer.allocateDirect(mWidth * mHeight * 4);
                 mBuf.order(ByteOrder.LITTLE_ENDIAN);
                 if (mCaptureSurface != null) {

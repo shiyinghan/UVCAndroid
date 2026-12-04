@@ -139,6 +139,36 @@ int UVCControl::getProcessingUnitControls(uint64_t *supports) {
 }
 
 //======================================================================
+// Extension Unit (XU) generic access
+const uvc_extension_unit_t *UVCControl::getExtensionUnits() {
+    return mDeviceHandle ? uvc_get_extension_units(mDeviceHandle) : NULL;
+}
+
+int UVCControl::getXUControlLength(uint8_t unit, uint8_t selector) {
+    if (UNLIKELY(!mDeviceHandle))
+        return -1;
+    return uvc_get_ctrl_len(mDeviceHandle, unit, selector);
+}
+
+int UVCControl::getXUControl(uint8_t unit, uint8_t selector, uint8_t *data, int length) {
+    if (UNLIKELY(!mDeviceHandle || !data || length <= 0))
+        return -1;
+    pthread_mutex_lock(&mRequestMutex);
+    int result = uvc_get_ctrl(mDeviceHandle, unit, selector, data, length, UVC_GET_CUR);
+    pthread_mutex_unlock(&mRequestMutex);
+    return result;
+}
+
+int UVCControl::setXUControl(uint8_t unit, uint8_t selector, uint8_t *data, int length) {
+    if (UNLIKELY(!mDeviceHandle || !data || length <= 0))
+        return -1;
+    pthread_mutex_lock(&mRequestMutex);
+    int result = uvc_set_ctrl(mDeviceHandle, unit, selector, data, length);
+    pthread_mutex_unlock(&mRequestMutex);
+    return result;
+}
+
+//======================================================================
 static uvc_error_t update_ctrl_values(uvc_device_handle_t *devh, control_value_t &values,
                                       paramget_func_i16 get_func) {
 

@@ -97,8 +97,8 @@ public class UVCCamera {
 
 
     static {
-        System.loadLibrary("jpeg-turbo212");
-        System.loadLibrary("usb1.0");
+        System.loadLibrary("jpeg-turbo");
+        System.loadLibrary("usb");
         System.loadLibrary("uvc");
         System.loadLibrary("UVCCamera");
     }
