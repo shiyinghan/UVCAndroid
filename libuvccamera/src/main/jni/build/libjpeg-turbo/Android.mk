@@ -234,7 +234,7 @@ LOCAL_LDFLAGS += -Wl,-z,common-page-size=16384
 include $(BUILD_STATIC_LIBRARY)
 
 ######################################################################
-# jpeg-turbo212.so
+# libjpeg-turbo.so
 ######################################################################
 LOCAL_PATH := $(MY_LOCAL_PATH)
 include $(CLEAR_VARS)
@@ -250,9 +250,10 @@ LOCAL_LDLIBS := -L$(SYSROOT)/usr/lib -ldl
 
 LOCAL_WHOLE_STATIC_LIBRARIES = jpeg-turbo212_static
 
-LOCAL_MODULE := jpeg-turbo212
-# installed output name without version suffix: libjpeg-turbo.so
-LOCAL_MODULE_FILENAME := libjpeg-turbo
+# AGP 把构建产物的 .so 文件名去掉 lib 前缀后当作 ndk-build 的目标名传给
+# ndk-build，若模块名与产物名不一致（例如 jpeg-turbo212 + LOCAL_MODULE_FILENAME），
+# 会出现 "No rule to make target 'jpeg-turbo'"，因此模块名必须与产物名一致。
+LOCAL_MODULE := jpeg-turbo
 LOCAL_LDFLAGS += -Wl,-z,max-page-size=16384
 LOCAL_LDFLAGS += -Wl,-z,common-page-size=16384
 include $(BUILD_SHARED_LIBRARY)

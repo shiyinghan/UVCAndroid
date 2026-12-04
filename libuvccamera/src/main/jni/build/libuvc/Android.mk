@@ -31,7 +31,7 @@ LOCAL_CFLAGS += -O3 -fstrict-aliasing -fprefetch-loop-arrays
 
 LOCAL_ARM_MODE := arm
 
-LOCAL_SHARED_LIBRARIES := jpeg-turbo212 libusb1.0
+LOCAL_SHARED_LIBRARIES := jpeg-turbo usb
 
 LOCAL_SRC_FILES := \
     src/ctrl.c \
@@ -63,7 +63,7 @@ LOCAL_EXPORT_C_INCLUDES := \
     $(UVC_GLUE_INCLUDES)
 
 LOCAL_WHOLE_STATIC_LIBRARIES := libuvc_static
-LOCAL_SHARED_LIBRARIES := jpeg-turbo212 libusb1.0
+LOCAL_SHARED_LIBRARIES := jpeg-turbo usb
 
 LOCAL_LDLIBS := -llog -landroid
 

@@ -40,8 +40,9 @@ LOCAL_CFLAGS += -O3 -fstrict-aliasing -fprefetch-loop-arrays
 
 LOCAL_LDLIBS := -llog
 
-LOCAL_MODULE := libusb1.0
-LOCAL_MODULE_FILENAME := libusb
+# 模块名需与产物名 libusb.so 去掉 lib 前缀后一致，否则 AGP 传入的
+# ndk-build 目标（usb）找不到对应模块，见 libjpeg-turbo/Android.mk 中的说明。
+LOCAL_MODULE := usb
 
 LOCAL_LDFLAGS += -Wl,-z,max-page-size=16384
 LOCAL_LDFLAGS += -Wl,-z,common-page-size=16384
