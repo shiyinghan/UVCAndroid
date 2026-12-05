@@ -234,8 +234,8 @@ final class CameraInternal implements ICameraInternal {
 
     private void resetUVCCamera() {
         if (DEBUG) Log.d(TAG, "resetUVCCamera: " + this);
-        stopRecording();
         synchronized (CameraInternal.class) {
+            stopRecording();
             if (mUVCCamera != null) {
                 mUVCCamera.stopPreview();
                 mUVCCamera.destroy(true);
@@ -305,9 +305,13 @@ final class CameraInternal implements ICameraInternal {
     @Override
     public void closeCamera() {
         if (DEBUG) Log.d(TAG, "closeCamera: " + this);
-        stopRecording();
-        boolean closed = false;
+        /* 整个关闭过程都放在锁内：USB 断开时 onDeviceClose 会从另一个线程调用
+         * release() -> closeCamera()，若 stopRecording/ImageCapture/VideoCapture
+         * 的释放留在锁外，两个线程会并发拆除同一套 MediaCodec/AudioRecord，
+         * 在 native 层触发 SIGSEGV。这里同时把成员置空后再释放，保证幂等。 */
         synchronized (CameraInternal.class) {
+            stopRecording();
+            boolean closed = false;
             if (mUVCCamera != null) {
                 mUVCCamera.stopPreview();
                 mUVCCamera.destroy();
@@ -315,18 +319,20 @@ final class CameraInternal implements ICameraInternal {
                 closed = true;
             }
 
+            final IImageCapture imageCapture = mImageCapture;
+            mImageCapture = null;
+            final VideoCapture videoCapture = mVideoCapture;
+            mVideoCapture = null;
+
             if (closed) {
                 processOnCameraClose();
             }
-        }
-
-        if (mImageCapture != null) {
-            mImageCapture.release();
-            mImageCapture = null;
-        }
-        if (mVideoCapture != null) {
-            mVideoCapture.release();
-            mVideoCapture = null;
+            if (imageCapture != null) {
+                imageCapture.release();
+            }
+            if (videoCapture != null) {
+                videoCapture.release();
+            }
         }
     }
 
@@ -418,9 +424,8 @@ final class CameraInternal implements ICameraInternal {
     @Override
     public void release() {
         if (DEBUG) Log.d(TAG, "release:");
-        if (isCameraOpened()) {
-            closeCamera();
-        }
+        /* 无条件调用 closeCamera()：它内部有锁且幂等，能保证与并发的关闭流程串行 */
+        closeCamera();
         releaseResource();
     }
 

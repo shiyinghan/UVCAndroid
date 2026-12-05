@@ -30,6 +30,12 @@ LOCAL_CFLAGS := -DANDROID_NDK $(LOCAL_C_INCLUDES:%=-I%)
 LOCAL_CFLAGS += -O3 -fstrict-aliasing -fprefetch-loop-arrays
 # 采用上游支持的宏覆盖方式（等价 CMake 的 -DLIBUVC_PACKETS_PER_TRANSFER_MAX=4），不改源码
 LOCAL_CFLAGS += -DLIBUVC_PACKETS_PER_TRANSFER_MAX=4
+# 参照 Android UVCCamera/libuvc 卡死问题的解决方式：降低排队 transfer 数量。
+# uvc_stream_stop() 会无限等待所有 transfer 在回调中被释放，个别 transfer 在
+# libusb_cancel_transfer 返回 LIBUSB_ERROR_NOT_FOUND 后永不回调，等待队列越长
+# 越容易卡死在 stopPreview/release。上游默认 100，这里取 5（等价 CMake 的
+# -DLIBUVC_NUM_TRANSFER_BUFS=5），不改源码。
+LOCAL_CFLAGS += -DLIBUVC_NUM_TRANSFER_BUFS=5
 
 LOCAL_ARM_MODE := arm
 

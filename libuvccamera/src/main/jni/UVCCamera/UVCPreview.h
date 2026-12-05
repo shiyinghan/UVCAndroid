@@ -85,6 +85,8 @@ private:
     pthread_t preview_thread;
     pthread_mutex_t preview_mutex;
     pthread_cond_t preview_sync;
+    // 保护 startPreview/stopPreview 的状态切换与线程 join
+    pthread_mutex_t start_stop_mutex;
     ObjectArray<uvc_frame_t *> previewFrames;
     int previewFormat;
     size_t previewBytes;

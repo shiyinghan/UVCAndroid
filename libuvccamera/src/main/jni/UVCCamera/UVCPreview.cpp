@@ -139,6 +139,7 @@ UVCPreview::UVCPreview(uvc_device_handle_t *devh)
     istillimagecallback_fields.onStillImage = NULL;
     pthread_cond_init(&preview_sync, NULL);
     pthread_mutex_init(&preview_mutex, NULL);
+    pthread_mutex_init(&start_stop_mutex, NULL);
 //
     pthread_cond_init(&capture_sync, NULL);
     pthread_mutex_init(&capture_mutex, NULL);
@@ -198,6 +199,7 @@ UVCPreview::~UVCPreview() {
     clearPreviewFrame();
     clearCaptureFrame();
     clear_pool();
+    pthread_mutex_destroy(&start_stop_mutex);
     pthread_mutex_destroy(&preview_mutex);
     pthread_cond_destroy(&preview_sync);
     pthread_mutex_destroy(&capture_mutex);
@@ -520,6 +522,7 @@ int UVCPreview::startPreview() {
     ENTER();
 
     int result = EXIT_FAILURE;
+    pthread_mutex_lock(&start_stop_mutex);
     if (!isRunning()) {
         mIsRunning = true;
         pthread_mutex_lock(&preview_mutex);
@@ -533,6 +536,7 @@ int UVCPreview::startPreview() {
         if (UNLIKELY(result != EXIT_SUCCESS)) {
             LOGW("UVCCamera::window does not exist/already running/could not create thread etc.");
             mIsRunning = false;
+            preview_thread = 0;
             pthread_mutex_lock(&preview_mutex);
             {
                 pthread_cond_signal(&preview_sync);
@@ -540,20 +544,29 @@ int UVCPreview::startPreview() {
             pthread_mutex_unlock(&preview_mutex);
         }
     }
+    pthread_mutex_unlock(&start_stop_mutex);
     RETURN(result, int);
 }
 
 int UVCPreview::stopPreview() {
     ENTER();
-    bool b = isRunning();
-    if (LIKELY(b)) {
+    pthread_mutex_lock(&start_stop_mutex);
+    if (LIKELY(isRunning())) {
         mIsRunning = false;
         pthread_cond_signal(&preview_sync);
         pthread_cond_signal(&capture_sync);
-        if (capture_thread && pthread_join(capture_thread, NULL) != EXIT_SUCCESS) {
+        /* 先把线程句柄取走并清零再 join：已 join 的 pthread_t 再次 join 会触发
+         * bionic 的 "invalid pthread_t ... passed to pthread_join" 并 abort。
+         * 反复启停相机时（例如 capture 线程只在某次会话里创建过），句柄
+         * 不清零就会在后续的 stopPreview 中重复 join。 */
+        pthread_t capture = capture_thread;
+        pthread_t preview = preview_thread;
+        capture_thread = 0;
+        preview_thread = 0;
+        if (capture && pthread_join(capture, NULL) != EXIT_SUCCESS) {
             LOGW("UVCPreview::terminate capture thread: pthread_join failed");
         }
-        if (preview_thread && pthread_join(preview_thread, NULL) != EXIT_SUCCESS) {
+        if (preview && pthread_join(preview, NULL) != EXIT_SUCCESS) {
             LOGW("UVCPreview::terminate preview thread: pthread_join failed");
         }
         clearDisplay();
@@ -572,6 +585,7 @@ int UVCPreview::stopPreview() {
         mCaptureWindow = NULL;
     }
     pthread_mutex_unlock(&capture_mutex);
+    pthread_mutex_unlock(&start_stop_mutex);
     RETURN(0, int);
 }
 
