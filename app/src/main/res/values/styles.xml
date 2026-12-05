@@ -40,43 +40,80 @@
     </style>
 
     <style name="FragmentCameraControlsTextLeft" parent="">
-        <item name="android:layout_width">100dp</item>
+        <item name="android:layout_width">96dp</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_gravity">center_vertical</item>
-        <item name="android:textColor">@color/gray_400</item>
+        <item name="android:textColor">@color/white</item>
+        <item name="android:textSize">15sp</item>
     </style>
 
     <style name="FragmentCameraControlsSeekBar" parent="">
-        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">5dp</item>
         <item name="isb_show_indicator">circular_bubble</item>
         <item name="isb_show_thumb_text">true</item>
         <item name="isb_show_tick_texts">false</item>
         <item name="isb_ticks_count">2</item>
-        <item name="isb_thumb_color">@color/DEEPPINK</item>
-        <item name="isb_thumb_text_color">@color/DEEPPINK</item>
-        <item name="isb_track_progress_color">@color/DEEPPINK</item>
+        <item name="isb_thumb_color">@color/controls_accent</item>
+        <item name="isb_thumb_text_color">@color/white</item>
+        <item name="isb_track_progress_color">@color/controls_accent</item>
+        <item name="isb_track_background_color">@color/controls_track</item>
+        <item name="isb_indicator_color">@color/controls_accent</item>
+        <item name="isb_indicator_text_color">@color/controls_on_accent</item>
+    </style>
+
+    <style name="FragmentCameraControlsSectionText" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:layout_marginBottom">2dp</item>
+        <item name="android:textColor">@color/controls_accent</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
     </style>
 
     <style name="FragmentCameraControlsAutoCheckBox" parent="">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:scaleX">0.7</item>
-        <item name="android:scaleY">0.7</item>
-        <item name="android:textColor">@color/gray_400</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:button">@drawable/cb_auto</item>
+        <item name="android:buttonTint">@color/controls_accent</item>
+        <item name="android:paddingLeft">6dp</item>
+        <item name="android:paddingRight">0dp</item>
+        <item name="android:paddingTop">0dp</item>
+        <item name="android:paddingBottom">0dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/white</item>
     </style>
 
     <style name="FragmentCameraControlsRadioButton" parent="">
-        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:textColor">@color/DEEPPINK</item>
+        <item name="android:layout_gravity">center_vertical</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingLeft">0dp</item>
+        <item name="android:paddingRight">0dp</item>
+        <item name="android:scaleX">0.9</item>
+        <item name="android:scaleY">0.9</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:buttonTint">@color/controls_accent</item>
+        <item name="android:textColor">@color/white</item>
     </style>
 
     <style name="FragmentCameraControlsBottomButton" parent="">
         <item name="android:layout_width">wrap_content</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:background">#00000000</item>
-        <item name="android:textColor">@color/DEEPPINK</item>
+        <item name="android:layout_height">44dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/white</item>
+        <item name="android:stateListAnimator">@null</item>
     </style>
 </resources>

@@ -58,7 +58,7 @@ public class CameraControlsDialogFragment extends DialogFragment {
     @Override
     public void onStart() {
         super.onStart();
-        disableDimBehind();
+        enableDimBehind();
         showCameraControls();
     }
 
@@ -79,12 +79,12 @@ public class CameraControlsDialogFragment extends DialogFragment {
     }
 
     /**
-     * disable feature that everything behind this window will be dimmed.
+     * 让对话框背后的画面变暗，突出参数面板
      */
-    private void disableDimBehind() {
+    private void enableDimBehind() {
         Window window = getDialog().getWindow();
         WindowManager.LayoutParams params = window.getAttributes();
-        params.dimAmount = 0.0f;
+        params.dimAmount = 0.5f;
         params.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
         window.setAttributes(params);
     }

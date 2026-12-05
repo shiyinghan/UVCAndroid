@@ -30,6 +30,7 @@ import com.herohan.uvcapp.ICameraHelper;
 import com.serenegiant.usb.IButtonCallback;
 import com.serenegiant.usb.IStillImageCallback;
 import com.serenegiant.usb.Size;
+import com.serenegiant.usb.UVCControl;
 import com.serenegiant.usb.USBMonitor;
 import com.serenegiant.utils.UriHelper;
 import com.herohan.uvcapp.R;
@@ -94,7 +95,7 @@ public class MainActivity extends AppCompatActivity {
     private int mPreviewHeight = DEFAULT_HEIGHT;
 
     /**
-     * 默认不旋转也不镜像，预览和拍照都按相机上报的原始画面输出
+     * 预览旋转角度，打开相机时会按相机上报的 Roll 自动校正，之后可由用户手动再旋转
      */
     private int mPreviewRotation = 0;
 
@@ -158,7 +159,7 @@ public class MainActivity extends AppCompatActivity {
             Log.w(TAG, "onStillImageError: " + error);
             pollPendingStillImage();
             runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                    "still image failed: " + error, Toast.LENGTH_SHORT).show());
+                    getString(R.string.still_image_failed, error), Toast.LENGTH_SHORT).show());
         }
     };
 
@@ -174,6 +175,20 @@ public class MainActivity extends AppCompatActivity {
         checkCameraHelper();
 
         setListeners();
+
+        syncLightOffOnStart();
+    }
+
+    /**
+     * 补光灯节点只写不读，无法回读真实状态，启动时统一写关：
+     * 避免上次异常退出（被杀/强制停止）遗留点亮的灯与按钮显示的“关”不一致
+     */
+    private void syncLightOffOnStart() {
+        if (!UvcLightController.isAvailable()) {
+            return;
+        }
+        UvcLightController.setLightDirect(false, 0);
+        mLightOn = false;
     }
 
     @Override
@@ -369,7 +384,7 @@ public class MainActivity extends AppCompatActivity {
                     /* the camera sometimes ends a still frame without EOF, the jpeg is cut */
                     Log.w(TAG, "saveStillImage: incomplete jpeg, " + data.length + " bytes");
                     runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                            "still image incomplete, please retake", Toast.LENGTH_SHORT).show());
+                            getString(R.string.still_image_incomplete), Toast.LENGTH_SHORT).show());
                     return;
                 }
                 // some cameras commit a jpeg still image, the frame is rotated to match the preview
@@ -382,7 +397,7 @@ public class MainActivity extends AppCompatActivity {
                 if (yuvImage == null) {
                     Log.e(TAG, "saveStillImage: unsupported format " + format);
                     runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                            "unsupported still image format: " + format, Toast.LENGTH_SHORT).show());
+                            getString(R.string.still_image_unsupported_format, format), Toast.LENGTH_SHORT).show());
                     return;
                 }
                 try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -392,7 +407,7 @@ public class MainActivity extends AppCompatActivity {
             }
             runOnUiThread(() -> {
                 Toast.makeText(MainActivity.this,
-                        "Still image saved:" + file.getAbsolutePath(), Toast.LENGTH_SHORT).show();
+                        getString(R.string.still_image_saved, file.getAbsolutePath()), Toast.LENGTH_SHORT).show();
                 try {
                     MediaStoreUtil.saveMediaStore(MainActivity.this, file, (path, uri) -> {
                     });
@@ -542,6 +557,43 @@ public class MainActivity extends AppCompatActivity {
         if (mCameraHelper != null) {
             mCameraHelper.closeCamera();
         }
+    }
+
+    /**
+     * 打开相机时按相机上报的 Roll 自动校正预览方向：
+     * 相机滚转角为 roll 时，预览反向旋转 -roll 使画面回正。
+     * 相机不支持 Roll 控制时保持当前旋转不变。
+     */
+    private void applyAutoRotation() {
+        if (mCameraHelper == null) {
+            return;
+        }
+        UVCControl control = mCameraHelper.getUVCControl();
+        if (control == null || !control.isRollAbsoluteEnable()) {
+            if (DEBUG) {
+                Log.d(TAG, "applyAutoRotation: roll control not supported");
+            }
+            return;
+        }
+
+        int roll = control.getRollAbsolute();
+        mPreviewRotation = normalizeRotation(-roll);
+        if (DEBUG) {
+            Log.d(TAG, "applyAutoRotation: roll=" + roll + ", rotation=" + mPreviewRotation);
+        }
+
+        mCameraHelper.setPreviewConfig(
+                mCameraHelper.getPreviewConfig().setRotation(mPreviewRotation));
+        updatePreviewAspectRatio();
+        updateDirectionMark();
+    }
+
+    /**
+     * 归一到 [0, 360)，并取最近的 90° 整倍数，避免非直角旋转导致预览宽高比异常
+     */
+    private static int normalizeRotation(int degrees) {
+        int normalized = ((degrees % 360) + 360) % 360;
+        return (Math.round(normalized / 90f) * 90) % 360;
     }
 
     private void rotateBy(int angle) {
@@ -784,8 +836,8 @@ public class MainActivity extends AppCompatActivity {
             mCameraHelper.setButtonCallback(new IButtonCallback() {
                 @Override
                 public void onButton(int button, int state) {
-                    Toast.makeText(MainActivity.this, "onButton(button=" + button + "; " +
-                            "state=" + state + ")", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, getString(R.string.camera_button_event, button, state),
+                            Toast.LENGTH_SHORT).show();
                 }
             });
         }
@@ -793,6 +845,8 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public void onCameraOpen(UsbDevice device) {
             if (DEBUG) Log.v(TAG, "onCameraOpen:device=" + device.getDeviceName());
+            // 先按相机上报的 Roll 自动校正预览方向，再启动预览
+            applyAutoRotation();
             mCameraHelper.startPreview();
 
             // After connecting to the camera, you can get preview size of the camera
@@ -954,7 +1008,8 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void onImageSaved(@NonNull ImageCapture.OutputFileResults outputFileResults) {
                     Toast.makeText(MainActivity.this,
-                            "save \"" + UriHelper.getPath(MainActivity.this, outputFileResults.getSavedUri()) + "\"",
+                            getString(R.string.media_saved,
+                                    UriHelper.getPath(MainActivity.this, outputFileResults.getSavedUri())),
                             Toast.LENGTH_SHORT).show();
                     MediaStoreUtil.saveMediaStore(MainActivity.this, file.getAbsoluteFile(), (path, uri) -> {
                     });
@@ -1018,7 +1073,8 @@ public class MainActivity extends AppCompatActivity {
 
                 Toast.makeText(
                         MainActivity.this,
-                        "save \"" + UriHelper.getPath(MainActivity.this, outputFileResults.getSavedUri()) + "\"",
+                        getString(R.string.media_saved,
+                                UriHelper.getPath(MainActivity.this, outputFileResults.getSavedUri())),
                         Toast.LENGTH_SHORT).show();
                 MediaStoreUtil.saveMediaStore(MainActivity.this, file.getAbsoluteFile(), (path, uri) -> {
                 });

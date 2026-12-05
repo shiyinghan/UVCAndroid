@@ -12,6 +12,13 @@
     <color name="gray_400">#FFBDBDBD</color>
     <color name="gray_600">#FF757575</color>
 
+    <!-- 相机参数面板：中性深色底 + 琥珀强调色，避免蓝紫色刺眼 -->
+    <color name="controls_surface">#FF1C1E22</color>
+    <color name="controls_header">#FF26292F</color>
+    <color name="controls_accent">#FFFFB300</color>
+    <color name="controls_on_accent">#FF16171A</color>
+    <color name="controls_track">#40FFFFFF</color>
+
     <!-- Web colors -->
     <color name="CLEAR">#00000000</color>
     <color name="HALF_CLEAR_WHITE">#7fffffff</color>

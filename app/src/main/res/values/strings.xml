@@ -17,6 +17,13 @@
     <string name="light_not_available">Light control is not supported on this device</string>
     <string name="light_control_failed">Failed to control the light, root permission is required</string>
 
+    <string name="still_image_failed">Still image failed: %1$d</string>
+    <string name="still_image_incomplete">Still image incomplete, please retake</string>
+    <string name="still_image_unsupported_format">Unsupported still image format: %1$d</string>
+    <string name="still_image_saved">Still image saved: %1$s</string>
+    <string name="camera_button_event">Camera button %1$d, state %2$d</string>
+    <string name="media_saved">Saved "%1$s"</string>
+
     <string name="main_connect_usb_tip">Connect the USB camera</string>
 
     <string name="device_list_dialog_title">Device</string>
@@ -32,6 +39,10 @@
     <string name="video_format_format_yuv">YUV</string>
     <string name="video_format_format_mjped">MJPEG</string>
 
+    <string name="camera_controls_title">Camera Controls</string>
+    <string name="camera_controls_section_image">Image</string>
+    <string name="camera_controls_section_camera">Camera</string>
+    <string name="camera_controls_section_power">Power Line Frequency</string>
     <string name="camera_controls_text_brightness">Brightness</string>
     <string name="camera_controls_text_contrast">Contrast</string>
     <string name="camera_controls_text_hue">Hue</string>

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">USB 相机</string>
+    <string name="action_control">控制</string>
+    <string name="action_usb">USB</string>
+    <string name="action_safely_eject">安全弹出</string>
+    <string name="action_settings">设置</string>
+    <string name="action_video_format">视频格式</string>
+    <string name="action_rotate_90_CW">顺时针旋转 90°</string>
+    <string name="action_rotate_90_CCW">逆时针旋转 90°</string>
+    <string name="action_flip_horizontally">水平翻转</string>
+    <string name="action_flip_vertically">垂直翻转</string>
+
+    <string name="fab_light_on">关闭补光灯</string>
+    <string name="fab_light_off">打开补光灯</string>
+    <string name="light_not_available">该设备不支持补光灯控制</string>
+    <string name="light_control_failed">补光灯控制失败，需要 root 权限</string>
+
+    <string name="still_image_failed">静态拍照失败：%1$d</string>
+    <string name="still_image_incomplete">静态拍照不完整，请重拍</string>
+    <string name="still_image_unsupported_format">不支持的静态图片格式：%1$d</string>
+    <string name="still_image_saved">静态照片已保存：%1$s</string>
+    <string name="camera_button_event">相机按键 %1$d，状态 %2$d</string>
+    <string name="media_saved">已保存“%1$s”</string>
+
+    <string name="main_connect_usb_tip">请连接 USB 相机</string>
+
+    <string name="device_list_dialog_title">设备</string>
+    <string name="device_list_empty_tip">请连接 USB 相机</string>
+    <string name="device_list_cancel_button">取消</string>
+
+    <string name="video_format_title">视频格式</string>
+    <string name="video_format_format">格式</string>
+    <string name="video_format_resolution">分辨率</string>
+    <string name="video_format_frame_rate">帧率</string>
+    <string name="video_format_ok_button">确定</string>
+    <string name="video_format_cancel_button">取消</string>
+    <string name="video_format_format_yuv">YUV</string>
+    <string name="video_format_format_mjped">MJPEG</string>
+
+    <string name="camera_controls_title">相机参数</string>
+    <string name="camera_controls_section_image">图像参数</string>
+    <string name="camera_controls_section_camera">相机控制</string>
+    <string name="camera_controls_section_power">电源频率</string>
+    <string name="camera_controls_text_brightness">亮度</string>
+    <string name="camera_controls_text_contrast">对比度</string>
+    <string name="camera_controls_text_hue">色调</string>
+    <string name="camera_controls_text_auto">自动</string>
+    <string name="camera_controls_text_saturation">饱和度</string>
+    <string name="camera_controls_text_sharpness">锐度</string>
+    <string name="camera_controls_text_gamma">伽马</string>
+    <string name="camera_controls_text_white_balance">白平衡</string>
+    <string name="camera_controls_text_backlight_comp">背光补偿</string>
+    <string name="camera_controls_text_gain">增益</string>
+    <string name="camera_controls_text_exposure_time">曝光时间</string>
+    <string name="camera_controls_text_iris">光圈</string>
+    <string name="camera_controls_text_focus">对焦</string>
+    <string name="camera_controls_text_zoom">缩放</string>
+    <string name="camera_controls_text_pan">水平移动</string>
+    <string name="camera_controls_text_tilt">垂直移动</string>
+    <string name="camera_controls_text_roll">旋转</string>
+    <string name="camera_controls_text_disable">关闭</string>
+    <string name="camera_controls_text_50hz">50Hz</string>
+    <string name="camera_controls_text_60hz">60Hz</string>
+    <string name="camera_controls_button_close">关闭</string>
+    <string name="camera_controls_button_reset">重置</string>
+</resources>

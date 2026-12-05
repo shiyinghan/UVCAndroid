@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 选中态：实心方块中间镂空出对勾（evenOdd 挖孔）。整体由 buttonTint 着色为琥珀，
+     镂空处透出面板底色形成深色对勾，避免 tint 覆盖多色矢量导致对勾不可见 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M3,1h10a2,2 0 0 1 2,2v10a2,2 0 0 1 -2,2h-10a2,2 0 0 1 -2,-2v-10a2,2 0 0 1 2,-2z M6.8,11.7L4.1,9L5.3,7.8l1.5,1.5l3.9,-3.9l1.2,1.2z" />
+</vector>
